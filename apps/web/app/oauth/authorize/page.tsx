@@ -1,4 +1,4 @@
-// The consent screen Claude opens when the connector signs in. Sign-in itself is handled by middleware
+// The consent screen Claude opens when the connector signs in. Sign-in itself is handled by the proxy (proxy.ts)
 // (signed-out visitors go to /login and come back here).
 import { currentAccount } from "@/lib/auth";
 import { remoteDb } from "@/lib/server";

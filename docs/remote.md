@@ -21,7 +21,7 @@ browser ──Supabase sign-in────────────> web screens 
 | `packages/core/src/remote/store.ts` | OAuth clients, PKCE codes, rotating refresh tokens, and pending imports (`schema-remote.ts`) |
 | `apps/web/app/mcp/route.ts` | Streamable HTTP MCP endpoint, stateless: open sessions are looked up in the database |
 | `apps/web/app/.well-known/*`, `app/oauth/*` | Discovery (RFC 9728, RFC 8414), registration (RFC 7591), consent screen, token endpoint |
-| `apps/web/middleware.ts`, `lib/auth.ts`, `app/login` | Supabase sign-in (email link; GitHub optional) |
+| `apps/web/proxy.ts`, `lib/auth.ts`, `app/login` | Supabase sign-in (email link; GitHub optional) |
 
 ## Environment (Vercel)
 
