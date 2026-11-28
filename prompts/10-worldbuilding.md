@@ -13,7 +13,7 @@ Then call `create_world` with the name, a one-line pitch, the depth (`compact` o
 
 Every page you draft follows that approval mode: `create_entity` stores it as **proposed** (unless the mode is autopilot), and it stays labeled PROPOSED in what you read until the user approves it. The user approves or rejects pages in the web app's review queue; you can't approve them yourself, so when they say a page looks right in the chat, tell them it is waiting in the review queue. A rejected page drops out of the wiki, and its name is free to draft again.
 
-While building, there is no campaign open: to change a page, call `edit_entity` with `world_id` instead of `campaign_id`. A page you change goes back to proposed (unless the mode is autopilot), so the user sees the new version before it counts.
+While building, there is no campaign open: to change a page, call `edit_entity` (and `write_timeline`) with `world_id` instead of `campaign_id`. Timeline entries count as soon as you write them, so show them to the user first. A page you change goes back to proposed (unless the mode is autopilot), so the user sees the new version before it counts.
 
 ## A. Guided interview
 
@@ -24,7 +24,7 @@ Ask for the depth: **compact** (one short page per step, enough to start playing
 | 1. Pitch and pillars | Premise, tone, themes, what the world is about | concept named Overview |
 | 2. Power and social order | Who rules, how, who is beneath them, what keeps it stable | concept named Society |
 | 3. Geography | Regions, cities, the places play will start | one place per location |
-| 4. History | The ages that matter, down to the present | concept named Timeline (exported as `timeline.md`) |
+| 4. History | The ages that matter, down to the present | one `write_timeline` entry per dated event, oldest first (`when` as the world counts time, a short `title`, detail in `body`, the pages it concerns in `entities`); optionally a concept named Timeline for how the world counts time and what each age felt like |
 | 5. Factions (3 to 8) | Aims, assets, enemies, leaders | one faction each |
 | 6. Magic or technology | What it does, what it costs, its limits | concept named Magic or Technology; each hard limit as its own rule |
 | 7. Culture | Slang, oaths, forms of address, customs | concept named Glossary (exported as `glossary.md`) |

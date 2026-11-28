@@ -67,6 +67,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
           Review queue
           <Badge n={waiting} conflict={queue.items.some((i) => !!i.update.conflictsWith)} />
         </NavLink>
+        <NavLink href={`${base}/timeline`}>Timeline</NavLink>
         <NavLink href={`${base}#threads`}>
           Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
         </NavLink>
@@ -100,6 +101,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
           Review queue
           <Badge n={pages.length} />
         </NavLink>
+        <NavLink href={`${base}/timeline`}>Timeline</NavLink>
         {row?.campaigns.map((x) => (
           <NavLink key={x.id} href={`/c/${x.id}`}>
             {x.name} <span className="text-xs text-nav-muted">ch {x.currentChapter}</span>

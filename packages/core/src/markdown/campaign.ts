@@ -25,7 +25,6 @@
  * A campaign export also holds its world (`worlds/<world-slug>/`), so one .zip restores both. Import
  * either creates that world too, or adds the campaign to an existing world given by id.
  */
-import { Document, isMap, isSeq, parse, visit } from "yaml";
 import { z } from "zod";
 import {
   ApprovalMode,
@@ -44,75 +43,11 @@ import { slugify } from "../slug";
 import type { ConflictRef } from "../enums";
 import type { Campaign, NewSection, Section, Storage, World, WriteMeta } from "../storage/types";
 import { PageFormatError, parseEntityPage, parseSectionList, renderEntityPage, renderFrontMatter, renderSectionList, splitFrontMatter } from "./entity-page";
-import { splitSections } from "./sections";
+import { check, escapeBody, heading, sections, splitOptionalFrontMatter } from "./multi";
+import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, secretPositions, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 import { applyWorldImport, entityPath, exportWorld, LOAD_GUIDE, planWorldImport, type Files } from "./world";
 
 export const CAMPAIGN_FILE = "campaign.md";
-
-// ---------------- shared helpers ----------------
-
-const FENCE = /^\s{0,3}(```|~~~)/;
-
-/** `## ` at the start of a body line (outside code fences) would start a new section: add a backslash. */
-function escapeBody(md: string): string {
-  return mapOutsideFences(md, (line) => (/^\\*## /.test(line) ? `\\${line}` : line));
-}
-function unescapeBody(md: string): string {
-  return mapOutsideFences(md, (line) => (/^\\+## /.test(line) ? line.slice(1) : line));
-}
-function mapOutsideFences(md: string, f: (line: string) => string): string {
-  let inFence = false;
-  return md
-    .split("\n")
-    .map((line) => {
-      if (FENCE.test(line)) inFence = !inFence;
-      return inFence || FENCE.test(line) ? line : f(line);
-    })
-    .join("\n");
-}
-
-function flowYaml(data: Record<string, unknown>): string {
-  const doc = new Document(data);
-  visit(doc, {
-    Map: (_k, n) => void (isMap(n) && (n.flow = true)),
-    Seq: (_k, n) => void (isSeq(n) && (n.flow = true)),
-  });
-  return doc.toString({ flowCollectionPadding: false, lineWidth: 0 }).trim();
-}
-
-function heading(title: string, attrs: Record<string, unknown>): string {
-  const kept = Object.fromEntries(Object.entries(attrs).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)));
-  return Object.keys(kept).length ? `## ${title}  <!-- ${flowYaml(kept)} -->` : `## ${title}`;
-}
-
-const HEADING = /^(.*?)\s*(?:<!--([\s\S]*?)-->)?\s*$/;
-
-function parseHeading(line: string, file: string): { title: string; attrs: unknown } {
-  const [, title = "", raw] = HEADING.exec(line)!;
-  if (!raw?.trim()) return { title, attrs: {} };
-  try {
-    return { title, attrs: parse(raw) ?? {} };
-  } catch {
-    throw new PageFormatError(file, `heading "${title}": its fields aren't readable YAML`);
-  }
-}
-
-/** Front matter is optional in the campaign's multi-section files. */
-function splitOptionalFrontMatter(md: string, file: string): { data: unknown; body: string } {
-  return md.startsWith("---\n") || md.startsWith("---\r\n") ? splitFrontMatter(md, file) : { data: {}, body: md.replace(/\r\n/g, "\n") };
-}
-
-function check<T>(schema: z.ZodType<T>, data: unknown, file: string, what = "front matter"): T {
-  const r = schema.safeParse(data);
-  if (!r.success) throw new PageFormatError(file, `${what}: ${r.error.issues.map((i) => `${i.path.join(".") || "value"}: ${i.message}`).join("; ")}`);
-  return r.data;
-}
-
-function sections(body: string, file: string) {
-  const { preamble, sections: raw } = splitSections(body);
-  if (preamble) throw new PageFormatError(file, "text before the first ## heading");
-  return raw.map((r) => ({ ...parseHeading(r.headingLine, file), body: unescapeBody(r.body) }));
-}
 
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
 export const sceneLabel = (chapter: number, number: number) => `ch-${pad(chapter, 2)}-s${number}`;
@@ -299,6 +234,9 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     put(`log/${pad(u.seq, width)}.md`, `${fm}${ensureNewline(u.bodyMd)}`);
   }
 
+  const timeline = await exportTimelineFile(storage, world.id, campaignId, slugOf, async (id) => slugs(await storage.listKnowers("timeline_entry", id)).sort());
+  if (timeline) put(TIMELINE_FILE, timeline);
+
   const usedGm = new Set<string>();
   for (const n of await storage.listGmNotes(campaignId)) {
     const base = `gm/${n.kind}/${slugify(n.key) || "note"}`;
@@ -367,6 +305,7 @@ interface CampaignPlan {
   chapters: { fm: z.infer<typeof ChapterFrontMatter>; summary: string | null; scenes: { label: string; summary: string; attrs: z.infer<typeof SceneAttrs> }[] }[];
   log: { path: string; fm: z.infer<typeof LogFrontMatter>; body: string }[];
   gm: { fm: z.infer<typeof GmFrontMatter>; body: string }[];
+  timeline: TimelinePlan;
 }
 
 /** Find the one campaign in `files` and parse it. Nothing is checked against storage here. */
@@ -375,7 +314,7 @@ function planCampaign(files: Files): CampaignPlan {
   if (found.length !== 1) throw new Error(`expected exactly one campaigns/<slug>/${CAMPAIGN_FILE}, found ${found.length}`);
   const root = found[0]!.slice(0, -CAMPAIGN_FILE.length);
   const own = [...files].filter(([p]) => p.startsWith(root) && p.endsWith(".md")).sort(([a], [b]) => a.localeCompare(b));
-  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], log: [], gm: [] };
+  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], log: [], gm: [], timeline: EMPTY_TIMELINE };
 
   for (const [path, md] of own) {
     const rel = path.slice(root.length);
@@ -407,6 +346,8 @@ function planCampaign(files: Files): CampaignPlan {
       }
     } else if (rel === "pc.md") {
       plan.pc = check(z.record(z.string(), z.unknown()), splitFrontMatter(md, path).data ?? {}, path);
+    } else if (rel === TIMELINE_FILE) {
+      plan.timeline = parseTimelineFile(md, path);
     } else if (rel === "threads.md") {
       for (const s of sections(splitOptionalFrontMatter(md, path).body, path)) {
         if (!s.title) throw new PageFormatError(path, "a thread needs a title");
@@ -443,7 +384,7 @@ function planCampaign(files: Files): CampaignPlan {
 type WorldIndex = Map<string, Set<string>>;
 
 /** `taken`: slugs already used in the target world by other campaigns' own pages (slugs are unique per world). */
-function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>): void {
+function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, worldSecrets: Set<number>): void {
   const known = new Set(world.keys());
   const pageKeys = new Map<string, Set<string>>();
   for (const { path, page } of plan.pages) {
@@ -476,6 +417,7 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>): vo
   }
 
   const root = plan.root;
+  checkTimelinePages(plan.timeline, known, `${root}${TIMELINE_FILE}`, worldSecrets);
   const labels = new Set<string>();
   const chapterNumbers = new Set<number>();
   for (const c of plan.chapters) {
@@ -548,7 +490,8 @@ export async function importCampaign(
     worldPlan = planWorldImport(worldFiles);
     index = new Map(worldPlan.pages.map(({ page }) => [page.slug!, new Set((page.sections ?? []).map((s) => s.key ?? slugify(s.heading)))]));
   }
-  validate(plan, index, taken);
+  const worldSecrets = secretPositions(existing ? (await storage.listTimelineEntries(existing.id, { campaignId: null })).filter((t) => !t.campaignId) : worldPlan!.timeline.entries.map((t) => t.attrs));
+  validate(plan, index, taken, worldSecrets);
 
   // ---- writes ----
   const meta = opts.meta;
@@ -661,6 +604,7 @@ export async function importCampaign(
   }
   for (const l of later) await storage.updateUpdate(l.id, { conflictsWith: { type: "update", id: updateIds.get(l.ref)! } }, meta);
 
+  await applyTimeline(storage, plan.timeline, { worldId: world.id, campaignId: cid }, idOf, meta);
   for (const { fm, body } of plan.gm) await storage.createGmNote({ campaignId: cid, kind: fm.kind, key: fm.key, bodyMd: body, data: fm.data ?? null }, meta);
 
   return { world, campaign: (await storage.getCampaign(cid))! };

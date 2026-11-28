@@ -323,3 +323,52 @@ export async function createPage(_: ActionState, f: FormData): Promise<ActionSta
   revalidatePath("/", "layout");
   redirect(`${req(f, "base")}/e/${r.value.slug}`);
 }
+
+// ---------------- timeline (SPEC "Timelines") ----------------
+
+const list = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/** Add an entry (no entryId) or change one. In a campaign, a new entry joins that campaign's own history. */
+export async function writeTimelineEntry(_: ActionState, f: FormData): Promise<ActionState> {
+  const entryId = str(f, "entryId");
+  const after = str(f, "after");
+  const r = await (await app()).engine.userWriteTimeline({
+    worldId: req(f, "worldId"),
+    campaignId: str(f, "campaignId") || null,
+    ...(entryId && { entry_id: entryId }),
+    when: str(f, "when") ?? "",
+    title: str(f, "title") ?? "",
+    body: str(f, "body") ?? "",
+    entities: list(str(f, "entities")),
+    visibility: str(f, "visibility") === "secret" ? "secret" : "public",
+    ...(after && { after }),
+  });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, entryId ? "Saved." : "Added to the timeline.");
+}
+
+/** Move an entry: `after` is the entry it should follow, or "start". */
+export async function moveTimelineEntry(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userWriteTimeline({ worldId: req(f, "worldId"), campaignId: str(f, "campaignId") || null, entry_id: req(f, "entryId"), after: req(f, "after") });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, "Moved.");
+}
+
+/** Take an entry off the timeline. The row stays, and Removed entries can put it back. */
+export async function removeTimelineEntry(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userWriteTimeline({ worldId: req(f, "worldId"), campaignId: str(f, "campaignId") || null, entry_id: req(f, "entryId"), remove: true });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, "Removed from the timeline.");
+}
+
+export async function entriesFromTimelinePage(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.entriesFromTimelinePage(req(f, "worldId"));
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, `Made ${r.value.length} entries from the Timeline page.`);
+}
+
+export async function restoreTimelineEntry(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userWriteTimeline({ worldId: req(f, "worldId"), campaignId: str(f, "campaignId") || null, entry_id: req(f, "entryId"), remove: false });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, "Back on the timeline.");
+}

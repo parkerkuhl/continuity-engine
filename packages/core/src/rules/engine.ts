@@ -35,6 +35,7 @@ import type {
   GmNote,
   PcSheet,
   Thread,
+  TimelineEntry,
   VoiceAnchor,
   World,
   Campaign,
@@ -51,6 +52,7 @@ import type {
   WriteMeta,
 } from "../storage/types";
 import { assembleEntityContext, type EntityContext } from "./precedence";
+import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { ok, refuse, type Refusal, type Result } from "./result";
 
 const TIME_TAG = /^ch-\d{2,}$/;
@@ -230,15 +232,23 @@ export interface SceneLogged {
   pcSheet: PcSheet | null;
   /** Secret sections someone learned this scene, with everyone who now knows each. */
   secretsLearned: { entity: Entity; section: Section; knowers: Entity[] }[];
+  /** Secret timeline entries someone learned this scene, with everyone who now knows each. */
+  historyLearned: { entry: TimelineEntry; knowers: Entity[] }[];
   /** A voice audit lands on this scene (every VOICE_AUDIT_SCENES logged scenes in a chapter). */
   voiceAuditDue: boolean;
 }
 
-export const SecretLearned = z.object({
-  entity: z.string().min(1),
-  section: Kebab,
-  by: z.array(z.string().min(1)).min(1),
-});
+/** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
+export const SecretLearned = z
+  .object({
+    entity: z.string().min(1).optional(),
+    section: Kebab.optional(),
+    timeline_entry: z.string().min(1).optional(),
+    by: z.array(z.string().min(1)).min(1),
+  })
+  .refine((x) => (x.timeline_entry ? !x.entity && !x.section : !!x.entity && !!x.section), {
+    message: "give entity and section for a secret section, or timeline_entry for a secret timeline entry",
+  });
 export type SecretLearned = z.input<typeof SecretLearned>;
 
 export const ThreadChange = z.object({
@@ -433,6 +443,10 @@ export class RulesEngine {
       }
       case "scene":
         return (snap as unknown as Scene).campaignId === campaign.id ? [{ key: "(scenes)", entity: null, label: "scenes" }] : [];
+      case "timeline_entry": {
+        const t = snap as unknown as TimelineEntry;
+        return t.worldId === campaign.worldId && (t.campaignId === null || t.campaignId === campaign.id) ? [{ key: "(timeline)", entity: null, label: "timeline" }] : [];
+      }
       case "campaign":
         return v.objectId === campaign.id ? [{ key: "(campaign)", entity: null, label: "campaign settings" }] : [];
       case "world":
@@ -704,10 +718,24 @@ export class RulesEngine {
       pcData = merged;
     }
     const secretPlan: { entity: Entity; section: Section; by: Entity[] }[] = [];
+    const historyPlan: { entry: TimelineEntry; by: Entity[] }[] = [];
     for (const raw of input.secretsLearned ?? []) {
       const p = SecretLearned.safeParse(raw);
       if (!p.success) return refuse("invalid", `Secret learned: ${p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-      const r = await this.resolve(campaign, p.data.entity);
+      if (p.data.timeline_entry) {
+        const entry = await this.storage.getTimelineEntry(p.data.timeline_entry);
+        if (!entry || entry.removed || entry.worldId !== campaign.worldId || (entry.campaignId && entry.campaignId !== campaign.id)) {
+          return refuse("not_found", `No timeline entry ${p.data.timeline_entry} in this campaign. Call read_timeline for entry ids.`);
+        }
+        if (entry.visibility !== "secret") {
+          return refuse("invalid", `Timeline entry "${entry.title}" is public, so there is nothing to learn. Only list secret entries in secrets_learned.`);
+        }
+        const by = await this.resolveAll(campaign, p.data.by);
+        if (!by.ok) return by;
+        historyPlan.push({ entry, by: by.value });
+        continue;
+      }
+      const r = await this.resolve(campaign, p.data.entity!);
       if (!r.ok) return r;
       const read = await this.requireRead(input.sessionId, r.value);
       if (!read.ok) return read;
@@ -789,6 +817,16 @@ export class RulesEngine {
       }
       secretsLearned.push({ entity, section, knowers });
     }
+    const historyLearned: SceneLogged["historyLearned"] = [];
+    for (const { entry, by } of historyPlan) {
+      const ids = await this.storage.addTimelineEntryKnowers(entry.id, by.map((e) => e.id), AI(`log_scene: secret timeline entry "${entry.title}" learned`));
+      const knowers: Entity[] = [];
+      for (const id of ids) {
+        const e = await this.storage.getEntity(id);
+        if (e) knowers.push(e);
+      }
+      historyLearned.push({ entry, knowers });
+    }
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     let voiceAuditDue = false;
     if (anchor) {
@@ -796,7 +834,7 @@ export class RulesEngine {
       await this.storage.setVoiceAnchor({ ...anchor, scenesSinceAudit: count }, AI("log_scene"));
       voiceAuditDue = count % VOICE_AUDIT_SCENES === 0;
     }
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, voiceAuditDue });
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, historyLearned, voiceAuditDue });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
@@ -1577,9 +1615,181 @@ export class RulesEngine {
         const u = state as unknown as Update;
         return ok(await this.storage.updateUpdate(v.objectId, { status: u.status, severity: u.severity, bodyMd: u.bodyMd }, meta));
       }
+      case "timeline_entry": {
+        const t = state as unknown as TimelineEntry;
+        return ok(
+          await this.storage.updateTimelineEntry(
+            v.objectId,
+            { position: t.position, when: t.when, title: t.title, bodyMd: t.bodyMd, entityIds: t.entityIds, visibility: t.visibility, source: t.source, removed: t.removed },
+            meta,
+          ),
+        );
+      }
       default:
         return refuse("invalid", `Restoring a ${v.objectType} isn't supported.`);
     }
+  }
+
+  // ================= timelines (SPEC "Timelines") =================
+
+  /**
+   * The timeline the GM reads: the world's entries plus this campaign's own, by position. During play pass the
+   * session (GM view: secrets included); while building the world pass the world id.
+   */
+  async readTimeline(input: { sessionId?: string; worldId?: string }): Promise<Result<{ world: World; campaign: Campaign | null; entries: TimelineEntry[] }>> {
+    const where = await this.timelineScope(input);
+    if (!where.ok) return where;
+    const { world, campaign } = where.value;
+    return ok({ world, campaign, entries: await this.storage.listTimelineEntries(world.id, { campaignId: campaign?.id ?? null }) });
+  }
+
+  /**
+   * Add, change, move or remove one timeline entry (the GM's `write_timeline`). During play (session) a new
+   * entry joins the campaign's own history; an existing entry is changed where it lives, as page edits are.
+   * While building the world (world id) entries are the world's. `after` places the entry after another entry
+   * ("start" puts it first); a new entry without it goes last. Removing keeps the row, marked removed.
+   */
+  async writeTimeline(input: TimelineWrite & { sessionId?: string; worldId?: string }): Promise<Result<TimelineEntry>> {
+    // `knows` (who in the story knows a secret entry) is checked in timelineWrite, before anything is written.
+    const where = await this.timelineScope(input);
+    if (!where.ok) return where;
+    if (input.source === "ruling") return refuse("invalid", "source must be canon, invention or unverified; rulings come from the user (record_ruling).");
+    const { world, campaign } = where.value;
+    const how = campaign ? `write_timeline in campaign "${campaign.name}"` : `write_timeline while building world "${world.name}"`;
+    return this.timelineWrite(world, campaign, input, { author: "ai", reason: how });
+  }
+
+  /** The web app's timeline editor: the same write as the user. `campaignId` puts a new entry in that campaign's layer. */
+  async userWriteTimeline(input: TimelineWrite & { worldId: string; campaignId?: string | null }): Promise<Result<TimelineEntry>> {
+    const world = await this.storage.getWorld(input.worldId);
+    if (!world) return refuse("not_found", `No world ${input.worldId}.`);
+    let campaign: Campaign | null = null;
+    if (input.campaignId) {
+      campaign = await this.storage.getCampaign(input.campaignId);
+      if (!campaign || campaign.worldId !== world.id) return refuse("not_found", `No campaign ${input.campaignId} in this world.`);
+    }
+    return this.timelineWrite(world, campaign, input, { author: "user", reason: "timeline edited in the web app" });
+  }
+
+  /**
+   * Turn the dated lines of the world's Timeline page ("- **Year 201**: ...") into world entries, in order,
+   * keeping each section's visibility. Only while the world has no entries yet; the page itself is left as it is.
+   */
+  async entriesFromTimelinePage(worldId: string): Promise<Result<TimelineEntry[]>> {
+    const world = await this.storage.getWorld(worldId);
+    if (!world) return refuse("not_found", `No world ${worldId}.`);
+    if ((await this.storage.listTimelineEntries(worldId, { includeRemoved: true })).some((t) => !t.campaignId)) {
+      return refuse("invalid", "This world already has timeline entries.");
+    }
+    const e = await this.storage.getEntityBySlug(worldId, TIMELINE_SLUG);
+    const page = e && !e.campaignId ? await this.storage.getPage(e.id, { campaignId: null }) : null;
+    if (!page) return refuse("not_found", "This world has no Timeline page.");
+    const out: TimelineEntry[] = [];
+    let position = 1;
+    for (const sec of page.sections) {
+      for (const line of timelineLines(sec.bodyMd).entries) {
+        out.push(
+          await this.storage.createTimelineEntry(
+            { worldId, position: position++, when: line.when, title: tidyTitle(line.text) || line.when, source: page.source === "ruling" ? "canon" : page.source, visibility: sec.visibility },
+            { author: "user", reason: `made from the Timeline page section "${sec.heading}"` },
+          ),
+        );
+      }
+    }
+    if (!out.length) return refuse("invalid", 'The Timeline page has no dated lines ("- **Year 201**: what happened").');
+    return ok(out);
+  }
+
+  private async timelineScope(input: { sessionId?: string; worldId?: string }): Promise<Result<{ world: World; campaign: Campaign | null }>> {
+    if (input.sessionId) {
+      const open = await this.openSession(input.sessionId);
+      if (!open.ok) return open;
+      return ok({ world: (await this.storage.getWorld(open.value.campaign.worldId))!, campaign: open.value.campaign });
+    }
+    if (input.worldId) {
+      const world = await this.storage.getWorld(input.worldId);
+      if (!world) return refuse("not_found", `No world ${input.worldId}. Call list_worlds.`);
+      return ok({ world, campaign: null });
+    }
+    return refuse("invalid", "Give campaign_id during play, or world_id while building the world.");
+  }
+
+  private async timelineWrite(world: World, campaign: Campaign | null, input: TimelineWrite, meta: WriteMeta): Promise<Result<TimelineEntry>> {
+    const p = TimelineWrite.safeParse(input);
+    if (!p.success) return refuse("invalid", p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    const w = p.data;
+    const list = await this.storage.listTimelineEntries(world.id, { campaignId: campaign?.id ?? null });
+    let existing: TimelineEntry | null = null;
+    if (w.entry_id) {
+      existing = await this.storage.getTimelineEntry(w.entry_id);
+      if (!existing || existing.worldId !== world.id || (existing.campaignId && existing.campaignId !== campaign?.id)) {
+        return refuse("not_found", `No timeline entry ${w.entry_id} here. Call read_timeline for entry ids.`);
+      }
+      if (w.remove) return ok(await this.storage.updateTimelineEntry(existing.id, { removed: true }, meta));
+      if (existing.removed && w.remove !== false) return refuse("invalid", "That entry was removed. Pass remove: false to put it back.");
+    } else {
+      if (w.remove) return refuse("invalid", "Give entry_id to remove an entry.");
+      if (!w.title?.trim()) return refuse("invalid", "A new timeline entry needs a title (what happened, in a few words).");
+    }
+
+    let entityIds: string[] | undefined;
+    if (w.entities) {
+      entityIds = [];
+      for (const ref of w.entities) {
+        const r = await this.resolveIn(world.id, campaign?.id ?? null, ref);
+        if (!r.ok) return r;
+        entityIds.push(r.value.id);
+      }
+      entityIds = [...new Set(entityIds)];
+    }
+
+    let knowers: string[] | null = null;
+    if (w.knows) {
+      if ((w.visibility ?? existing?.visibility ?? "public") !== "secret") {
+        return refuse("invalid", "knows is for secret entries: everyone can know a public one. Pass visibility: secret, or leave knows out.");
+      }
+      knowers = [];
+      for (const ref of w.knows) {
+        const r = await this.resolveIn(world.id, campaign?.id ?? null, ref);
+        if (!r.ok) return r;
+        knowers.push(r.value.id);
+      }
+    }
+
+    let position: number | undefined;
+    if (w.after !== undefined) {
+      const others = list.filter((t) => t.id !== existing?.id);
+      if (w.after === "start") position = others.length ? others[0]!.position - 1 : 1;
+      else {
+        const i = others.findIndex((t) => t.id === w.after);
+        if (i < 0) return refuse("not_found", `No timeline entry ${w.after} to place this after. Call read_timeline for entry ids.`);
+        const next = others[i + 1];
+        position = next ? (others[i]!.position + next.position) / 2 : others[i]!.position + 1;
+      }
+    } else if (!existing) position = list.length ? list[list.length - 1]!.position + 1 : 1;
+
+    const fields = {
+      ...(position !== undefined && { position }),
+      ...(w.when !== undefined && { when: w.when }),
+      ...(w.title !== undefined && { title: w.title }),
+      ...(w.body !== undefined && { bodyMd: w.body }),
+      ...(entityIds && { entityIds }),
+      ...(w.visibility && { visibility: w.visibility }),
+      ...(w.source && { source: w.source }),
+      ...(existing?.removed && w.remove === false && { removed: false }),
+    };
+    let entry: TimelineEntry;
+    if (existing) {
+      if (fields.title !== undefined && !fields.title.trim()) return refuse("invalid", "A timeline entry needs a title.");
+      entry = await this.storage.updateTimelineEntry(existing.id, fields, meta);
+    } else {
+      entry = await this.storage.createTimelineEntry(
+        { worldId: world.id, campaignId: campaign?.id ?? null, source: meta.author === "user" ? "canon" : "invention", ...fields, position: position!, title: w.title! },
+        meta,
+      );
+    }
+    if (knowers?.length) await this.storage.addTimelineEntryKnowers(entry.id, knowers, { ...meta, reason: `${meta.reason ?? "timeline"}: who knows "${entry.title}"` });
+    return ok(entry);
   }
 
   // ================= helpers =================
@@ -1639,6 +1849,22 @@ export class RulesEngine {
   }
 }
 
+/** One timeline write (SPEC "Timelines"): add (no entry_id), change, move (`after`) or remove an entry. */
+export const TimelineWrite = z.object({
+  entry_id: z.string().optional(),
+  when: z.string().max(200).optional(),
+  title: z.string().max(300).optional(),
+  body: z.string().optional(),
+  entities: z.array(z.string()).optional(),
+  visibility: Visibility.optional(),
+  source: Source.optional(),
+  after: z.string().optional(),
+  remove: z.boolean().optional(),
+  /** Secret entries only: who in the story knows it. Naming the PC shows it in the player view. Adds to the list. */
+  knows: z.array(z.string()).optional(),
+});
+export type TimelineWrite = z.infer<typeof TimelineWrite>;
+
 /** Approval modes: what status an AI write gets in this campaign. */
 export function statusFor(campaign: Pick<Campaign, "approvalMode" | "severityPolicy">, severity: "minor" | "major"): UpdateStatus {
   const mode = campaign.approvalMode === "mixed" ? campaign.severityPolicy[severity] : campaign.approvalMode;
@@ -1678,6 +1904,12 @@ export function formatChangelog(entries: ChangelogEntry[]): string {
     .join("\n");
 }
 
+
+/** A dated line's text as an entry title: first letter up, no closing full stop ("the Compact." -> "The Compact"). */
+function tidyTitle(s: string): string {
+  const t = s.trim().replace(/(?<!\.)\.$/, "");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
 
 function dedupe(es: Entity[]): Entity[] {
   const seen = new Set<string>();

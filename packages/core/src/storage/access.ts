@@ -144,7 +144,8 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     listUpdates: async (campaignId, filter) => ((await campaign(campaignId)) ? inner.listUpdates(campaignId, filter) : []),
     addSectionKnowers: async (sectionId, holderIds, meta) => ((await scoped.getSection(sectionId)) ? inner.addSectionKnowers(sectionId, holderIds, meta) : denied(`section ${sectionId}`)),
     listKnowers: async (targetType, targetId) => {
-      const visible = targetType === "update" ? await scoped.getUpdate(targetId) : await scoped.getSection(targetId);
+      const visible =
+        targetType === "update" ? await scoped.getUpdate(targetId) : targetType === "section" ? await scoped.getSection(targetId) : await scoped.getTimelineEntry(targetId);
       return visible ? inner.listKnowers(targetType, targetId) : [];
     },
     createRuling: async (input, meta) =>
@@ -154,6 +155,18 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     updateScene: async (id, patch, meta) => inner.updateScene(id, patch, meta), // scene ids come only from getLatestScene/listScenes, which are scoped
     getLatestScene: async (campaignId) => ((await campaign(campaignId)) ? inner.getLatestScene(campaignId) : null),
     listScenes: async (campaignId) => ((await campaign(campaignId)) ? inner.listScenes(campaignId) : []),
+
+    // timeline entries
+    createTimelineEntry: async (input, meta) =>
+      (await world(input.worldId)) && (!input.campaignId || (await campaign(input.campaignId))) ? inner.createTimelineEntry(input, meta) : denied(`world ${input.worldId}`),
+    updateTimelineEntry: async (id, patch, meta) => ((await scoped.getTimelineEntry(id)) ? inner.updateTimelineEntry(id, patch, meta) : denied(`timeline entry ${id}`)),
+    getTimelineEntry: async (id) => {
+      const t = await inner.getTimelineEntry(id);
+      return t && (await world(t.worldId)) && (!t.campaignId || (await campaign(t.campaignId))) ? t : null;
+    },
+    addTimelineEntryKnowers: async (id, holderIds, meta) => ((await scoped.getTimelineEntry(id)) ? inner.addTimelineEntryKnowers(id, holderIds, meta) : denied(`timeline entry ${id}`)),
+    listTimelineEntries: async (worldId, opts) =>
+      (await world(worldId)) ? inner.listTimelineEntries(worldId, { ...opts, campaignId: opts?.campaignId && (await campaign(opts.campaignId)) ? opts.campaignId : null }) : [],
 
     // threads, chapters, GM notes, voice anchor, PC sheet
     createThread: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createThread(input, meta) : denied(`campaign ${input.campaignId}`)),

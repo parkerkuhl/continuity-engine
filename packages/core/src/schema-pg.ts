@@ -5,7 +5,7 @@
  * Keep this file in step with `schema.ts`; `test/m8-schema-parity.test.ts` checks the two match.
  */
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
 import {
   ApprovalMode,
   Author,
@@ -181,6 +181,27 @@ export const threads = pgTable("threads", {
   openedChapter: integer("opened_chapter"),
   resolvedChapter: integer("resolved_chapter"),
 });
+
+export const timelineEntries = pgTable(
+  "timeline_entries",
+  {
+    id: id(),
+    worldId: text("world_id")
+      .notNull()
+      .references(() => worlds.id),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    position: doublePrecision("position").notNull(),
+    when: text("when_label").notNull().default(""),
+    title: text("title").notNull(),
+    bodyMd: text("body_md").notNull().default(""),
+    entityIds: json<string[]>("entity_ids").notNull(),
+    visibility: text("visibility", { enum: values(Visibility) }).notNull().default("public"),
+    source: text("source", { enum: values(Source) }).notNull(),
+    removed: boolean("removed").notNull().default(false),
+    createdAt: text("created_at").notNull().default(now()),
+  },
+  (t) => [index("timeline_entries_world").on(t.worldId, t.campaignId)],
+);
 
 export const chapters = pgTable("chapters", {
   id: id(),
