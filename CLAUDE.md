@@ -40,14 +40,14 @@ apps/web   (Next.js, M5)           ─┼─> packages/core ──> SQLite (bett
 | `src/slug.ts` | `slugify` (lowercase kebab-case) and fuzzy matching helpers |
 | `src/storage/types.ts` | The `Storage` interface. The only API the rest of the code uses |
 | `src/storage/sqlite.ts` | SQLite implementation |
-| `src/markdown/` | Entity page format (front matter + `##` sections), world export/import (`world.ts`) and campaign export/import (`campaign.ts`) |
-| `src/rules/` | Rules engine (`engine.ts`), precedence and context assembly (`precedence.ts`), refusal values (`result.ts`), web read models and the player view (`views.ts`) |
+| `src/markdown/` | Entity page format (front matter + `##` sections), world export/import (`world.ts`), campaign export/import (`campaign.ts`), multi-section file helpers (`multi.ts`) and timeline entries (`timeline-file.ts`) |
+| `src/rules/` | Rules engine (`engine.ts`), precedence and context assembly (`precedence.ts`), refusal values (`result.ts`), web read models and the player view (`views.ts`), Timeline page line reader (`timeline.ts`) |
 
 ### apps/mcp layout
 
 | Path | What it holds |
 | --- | --- |
-| `src/server.ts` | `createServer(engine)`: registers every SPEC tool (19) with Zod input schemas; keeps one open session per campaign |
+| `src/server.ts` | `createServer(engine)`: registers every tool (21: the SPEC's 19 plus `read_timeline` and `write_timeline`) with Zod input schemas; keeps one open session per campaign |
 | `src/render.ts` | Compact Markdown for each result; secrets go in a final `GM ONLY` block |
 | `src/index.ts` | stdio entry point (`CONTINUITY_DB`, default `~/.continuity-engine/continuity.db`) |
 | `build.mjs` | esbuild bundle to `dist/bin/server.js`, migrations copied to `dist/drizzle` |
@@ -59,7 +59,7 @@ apps/web   (Next.js, M5)           ─┼─> packages/core ──> SQLite (bett
 | --- | --- |
 | `lib/server.ts` | The one `RulesEngine` + `WebViews` per process, on `CONTINUITY_DB`; world and campaign scopes |
 | `app/actions.ts` | Server actions; each calls `RulesEngine` or `WebViews` only |
-| `app/` | Routes: `/` home, `/w/[worldId]` world wiki (plus `review` for drafted pages), `/c/[campaignId]` dashboard, `wiki`, `e/[slug]`, `review`, `gm` |
+| `app/` | Routes: `/` home, `/w/[worldId]` world wiki (plus `review` for drafted pages), `/c/[campaignId]` dashboard, `wiki`, `e/[slug]`, `review`, `gm`, plus `timeline` under both a world and a campaign |
 | `components/` | App shell (dark sidebar; top bar with search and the Player view / GM view spoiler switch), wiki browser, entity view, inline editor with the edit-confirm dialog, update cards. Styling follows Parker's UI design: tokens in `app/globals.css`, Inter and Source Serif 4 self-hosted via @fontsource |
 | `e2e/run.mjs` | Browser run of the M5 acceptance checks and the M6 page review against the real MCP server and `next start` |
 
@@ -127,6 +127,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 - **M7 follow-ups (fixed in M8 with Parker's OK):** `get_context`/`read_entity` put updates the PC doesn't know (and what an NPC knows that the PC doesn't) in the GM ONLY block (`assembleEntityContext` takes the PC id); the protocol module tells the GM to read every entity it will update before `log_scene`.
 
 - **Voice sample (added after the M8 build with Parker's OK, SPEC updated):** the campaign dashboard ("Campaign settings") has a Voice card where the user reads and edits the voice anchor (`RulesEngine.editVoiceAnchor`, allowed at any time, keeps voice rulings and the audit count). `get_context` returns the anchor so Claude writes every scene against the sample; `log_scene` sets `voiceAuditDue` every `VOICE_AUDIT_SCENES` (4) scenes; a user edit shows in the changelog and the `open_campaign` change feed (the audit-count bookkeeping alone does not).
+
+- **Timelines (after M8, Parker's pick, 2026-11-28; SPEC change pending his OK):** `timeline_entries` (world rows, plus a campaign's own rows among them by `position`, a real; `when` is free text, so order is `position` only; `removed` instead of delete; `versions` object type `timeline_entry`, restorable). `RulesEngine.readTimeline`/`writeTimeline` (MCP `read_timeline`/`write_timeline`: `world_id` while building, `campaign_id` in play where new entries join the campaign; `after` an entry id or "start"; `remove` true/false) and `userWriteTimeline` (web). `entriesFromTimelinePage` turns an older Timeline page's `- **Year 201**: ...` lines into entries. Secret entries show only in GM view (no PC knowers yet). Read models: `WebViews.worldTimeline` and `campaignTimeline` (world history, then chapter > scene > saved updates, player view applied, rejected updates left out). Export: `timeline-entries.md` in the world folder and in the campaign folder (`position` kept).
 
 - **UI passes 1 and 2 (after M8, Parker's pick):** the wiki groups pages by type and has a Cards / List switch (`?view=list`); a missing To the PC label shows as one line above the grid, not a pill per card (`cleanLabel` trims trailing punctuation). The PC sheet lists bonds and inventory instead of pills. Campaign settings opens with a What's next strip, then two columns with Voice full width. Entity pages have tabs (`?tab=updates|knows|history`, default Page). The Page tab has an On this page menu; unwritten outline slots with nothing from play fold into one "Not written yet" line (`EmptySlots`), and Add a section opens on demand. Updates are one-line rows that expand.
 

@@ -42,6 +42,7 @@ export const ObjectType = z.enum([
   "gm_note",
   "voice_anchor",
   "pc_sheet",
+  "timeline_entry",
 ]);
 
 export type Role = z.infer<typeof Role>;

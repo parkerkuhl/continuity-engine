@@ -569,6 +569,70 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       })(),
   );
 
+  server.registerTool(
+    "read_timeline",
+    {
+      title: "Read timeline",
+      description:
+        "Reads the world's history as ordered timeline entries, plus this campaign's own entries among them, each with its id. Secret entries come in the GM ONLY block. During play pass campaign_id; while building the world pass world_id.",
+      inputSchema: { campaign_id: z.string().optional(), world_id: z.string().optional().describe("while building the world, with no campaign open") },
+    },
+    (a) =>
+      guard(async () => {
+        let where: { sessionId: string } | { worldId: string };
+        if (a.world_id && !a.campaign_id) where = { worldId: a.world_id };
+        else {
+          const s = await session(a.campaign_id);
+          if (!s.ok) return refused(s.refusal);
+          where = { sessionId: s.value };
+        }
+        const r = await engine.readTimeline(where);
+        if (!r.ok) return refused(r.refusal);
+        const names = new Map<string, string>();
+        for (const id of new Set(r.value.entries.flatMap((t) => t.entityIds))) {
+          const e = await engine.storage.getEntity(id);
+          if (e) names.set(id, e.slug);
+        }
+        return reply(md.renderTimeline(r.value, r.value.entries, names), { entries: r.value.entries.length });
+      })(),
+  );
+
+  server.registerTool(
+    "write_timeline",
+    {
+      title: "Write timeline",
+      description:
+        "Adds, changes, moves or removes one timeline entry of in-world history. Without entry_id it adds one (title required; it goes last unless after is given). Pass after (an entry id, or \"start\") to place or move it. While building the world pass world_id: entries are the world's. During play pass campaign_id: new entries are this campaign's own history (an existing entry is changed where it lives). remove: true takes an entry off the timeline (kept in history). Story events during play belong in log_scene, not here.",
+      inputSchema: {
+        campaign_id: z.string().optional(),
+        world_id: z.string().optional().describe("while building the world, with no campaign open"),
+        entry_id: z.string().optional().describe("the entry to change, move or remove, from read_timeline"),
+        when: z.string().optional().describe('free text, e.g. "Year 201" or "Before the Compact"'),
+        title: z.string().optional().describe("what happened, in a few words"),
+        body: z.string().optional().describe("detail in Markdown"),
+        entities: z.array(z.string()).optional().describe("pages it concerns: ids, slugs, names or aliases (replaces the list)"),
+        visibility: Visibility.optional().describe("secret hides it in the player view"),
+        source: z.enum(["canon", "invention", "unverified"]).optional(),
+        after: z.string().optional().describe('place it after this entry id, or "start" for first'),
+        remove: z.boolean().optional().describe("true takes the entry off the timeline; false puts a removed entry back"),
+      },
+    },
+    (a) =>
+      guard(async () => {
+        let where: { sessionId: string } | { worldId: string };
+        if (a.world_id && !a.campaign_id) where = { worldId: a.world_id };
+        else {
+          const s = await session(a.campaign_id);
+          if (!s.ok) return refused(s.refusal);
+          where = { sessionId: s.value };
+        }
+        const { campaign_id: _c, world_id: _w, ...rest } = a;
+        const r = await engine.writeTimeline({ ...where, ...rest });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderTimelineWritten(r.value), { entry_id: r.value.id, status: r.value.removed ? "removed" : "confirmed" });
+      })(),
+  );
+
   return server;
 }
 

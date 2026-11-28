@@ -34,6 +34,9 @@ import {
   type PcSheet,
   type Thread,
   type ThreadPatch,
+  type TimelineEntry,
+  type TimelineEntryPatch,
+  type NewTimelineEntry,
   type VoiceAnchor,
   type Ruling,
   type Scene,
@@ -96,6 +99,14 @@ function checkBody(body: string): string {
  * pg-core. Runs on any Postgres (Supabase in production, PGlite in tests). Search uses a tsvector table
  * (`entities_search`) instead of FTS5.
  */
+function timelineRow(e: TimelineEntry): TimelineEntry {
+  if (!e.title.trim()) throw new StorageError("invalid", "timeline entry title is required");
+  if (!Number.isFinite(e.position)) throw new StorageError("invalid", "timeline entry position must be a number");
+  check(Visibility, e.visibility, "visibility");
+  check(Source, e.source, "source");
+  return { ...e, title: e.title.trim(), when: e.when.trim(), bodyMd: e.bodyMd.replace(/\s+$/, ""), entityIds: [...new Set(check(z.array(z.string()), e.entityIds, "entity ids"))] };
+}
+
 export class PgStorage implements Storage {
   private lastStamp = "";
 
@@ -460,6 +471,55 @@ export class PgStorage implements Storage {
 
   async listScenes(campaignId: string): Promise<Scene[]> {
     return await this.db.select().from(s.scenes).where(eq(s.scenes.campaignId, campaignId)).orderBy(asc(s.scenes.startedAt));
+  }
+
+  // ---- timeline entries ----
+
+  async createTimelineEntry(input: NewTimelineEntry, meta: WriteMeta): Promise<TimelineEntry> {
+    const entry = timelineRow({
+      id: randomUUID(),
+      worldId: input.worldId,
+      campaignId: input.campaignId ?? null,
+      position: input.position,
+      when: input.when ?? "",
+      title: input.title,
+      bodyMd: input.bodyMd ?? "",
+      entityIds: input.entityIds ?? [],
+      visibility: input.visibility ?? "public",
+      source: input.source ?? "canon",
+      removed: false,
+      createdAt: this.stamp(),
+    });
+    return this.write("timeline_entry", meta, async (tx) => {
+      await this.requireWorld(tx, entry.worldId);
+      if (entry.campaignId && (await this.requireCampaign(tx, entry.campaignId)).worldId !== entry.worldId) throw new StorageError("invalid", "campaign is in another world");
+      for (const id of entry.entityIds) if ((await this.requireEntity(tx, id)).worldId !== entry.worldId) throw new StorageError("invalid", `entity ${id} is in another world`);
+      await tx.insert(s.timelineEntries).values(entry);
+      return { result: entry, objectId: entry.id, before: null, after: entry };
+    });
+  }
+
+  async updateTimelineEntry(id: string, patch: TimelineEntryPatch, meta: WriteMeta): Promise<TimelineEntry> {
+    return this.write("timeline_entry", meta, async (tx) => {
+      const before = await tx.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, id)).limit(1).then(first);
+      if (!before) throw new StorageError("not_found", `timeline entry ${id} not found`);
+      const after = timelineRow({ ...before, ...patch });
+      for (const eid of after.entityIds) if ((await this.requireEntity(tx, eid)).worldId !== after.worldId) throw new StorageError("invalid", `entity ${eid} is in another world`);
+      const { id: _id, worldId: _w, campaignId: _c, createdAt: _t, ...set } = after;
+      await tx.update(s.timelineEntries).set(set).where(eq(s.timelineEntries.id, id));
+      return { result: after, objectId: id, before, after };
+    });
+  }
+
+  async getTimelineEntry(id: string): Promise<TimelineEntry | null> {
+    return (await this.db.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, id)).limit(1).then(first)) ?? null;
+  }
+
+  async listTimelineEntries(worldId: string, opts: { campaignId?: string | null; includeRemoved?: boolean } = {}): Promise<TimelineEntry[]> {
+    const conds: SQL[] = [eq(s.timelineEntries.worldId, worldId)];
+    conds.push(opts.campaignId ? or(isNull(s.timelineEntries.campaignId), eq(s.timelineEntries.campaignId, opts.campaignId))! : isNull(s.timelineEntries.campaignId));
+    if (!opts.includeRemoved) conds.push(eq(s.timelineEntries.removed, false));
+    return this.db.select().from(s.timelineEntries).where(and(...conds)).orderBy(asc(s.timelineEntries.position), asc(s.timelineEntries.createdAt));
   }
 
   // ---- threads, chapters, GM notes, voice anchor, PC sheet ----

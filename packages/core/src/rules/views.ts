@@ -5,8 +5,9 @@
  * Player view (spoilers off) shows public sections, plus the secret sections and the updates
  * the PC knows (knowledge rows with the PC as holder), and no GM notes. GM view shows everything.
  */
-import type { Campaign, Chapter, Entity, GmNote, PcSheet, Ruling, Scene, Section, Thread, Update, Version, VoiceAnchor, World } from "../storage/types";
+import type { Campaign, Chapter, Entity, GmNote, PcSheet, Ruling, Scene, Section, Thread, TimelineEntry, Update, Version, VoiceAnchor, World } from "../storage/types";
 import { slugify } from "../slug";
+import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type RulesEngine } from "./engine";
 
 export interface Scope {
@@ -132,6 +133,64 @@ export interface Dashboard {
 
 const summaryOf = (v: unknown): string => (v && typeof v === "object" && typeof (v as { summary?: unknown }).summary === "string" ? (v as { summary: string }).summary : "");
 const bodyOf = (v: unknown): string => (v && typeof v === "object" && typeof (v as { bodyMd?: unknown }).bodyMd === "string" ? (v as { bodyMd: string }).bodyMd : "");
+
+/** One timeline entry as a screen shows it: the row, its linked pages, and its layer. */
+export interface TimelineEntryView {
+  entry: TimelineEntry;
+  entities: Ref[];
+  /** A campaign's own entry (its addition to world history), not the world's. */
+  campaignLayer: boolean;
+}
+
+/** The world timeline (SPEC "Timelines"): world history entries in order, then the moment the story starts. */
+export interface WorldTimeline {
+  /** The world's Timeline page, if any: its summary is shown as the timeline's intro. */
+  page: Pick<Entity, "id" | "slug" | "name" | "summary"> | null;
+  entries: TimelineEntryView[];
+  /** Secret entries the player view left out. */
+  hidden: number;
+  /** Dated lines on the Timeline page ("- **Year 201**: ...") that could become entries; only while there are no entries. */
+  pageLines: number;
+  /** Event pages in this scope that no entry links yet. */
+  unplacedEvents: Pick<Entity, "id" | "slug" | "name" | "summary">[];
+  /** Where the story starts: the campaign's as-of moment, else the world's. */
+  asOf: string | null;
+  /** Entries taken off the timeline, newest first, so they can be put back (player view: public ones only). */
+  removed: TimelineEntry[];
+}
+
+export interface TimelineScene {
+  id: string;
+  number: number;
+  place: Ref | null;
+  present: Ref[];
+  summary: string;
+  logged: boolean;
+  updates: UpdateView[];
+}
+
+/** One chapter of a campaign timeline: its scenes in order, then saved updates that belong to no scene. */
+export interface TimelineChapter {
+  number: number;
+  title: string | null;
+  summary: string;
+  closed: boolean;
+  scenes: TimelineScene[];
+  loose: UpdateView[];
+}
+
+export interface CampaignTimeline {
+  /** World history (the world's entries and this campaign's own), shown as "Before the story". */
+  world: WorldTimeline;
+  /** Oldest first. */
+  chapters: TimelineChapter[];
+  /** Updates the player view left out. */
+  hiddenUpdates: number;
+  /** The last logged scene, for a "latest scene" jump. */
+  latest: { chapter: number; number: number; id: string } | null;
+}
+
+
 
 export const TYPE_ORDER: Entity["type"][] = ["character", "place", "faction", "item", "event", "concept", "rule"];
 
@@ -525,6 +584,80 @@ export class WebViews {
       reviewCount: (await this.reviewQueue(scope)).items.length + (await this.pageQueue(scope)).length,
       hidden,
     };
+  }
+
+  /** The world timeline (SPEC "Timelines"): world entries plus this campaign's own, by position, with the player view applied. */
+  async worldTimeline(scope: Scope): Promise<WorldTimeline> {
+    const campaignId = scope.campaign?.id ?? null;
+    const asOf = scope.campaign?.asOfStoryTime ?? scope.world.asOfStoryTime ?? null;
+    const all = await this.storage.listTimelineEntries(scope.world.id, { campaignId });
+    const shown = scope.spoilers ? all : all.filter((t) => t.visibility === "public");
+    const entries: TimelineEntryView[] = [];
+    for (const t of shown) entries.push({ entry: t, entities: await this.describe(t.entityIds), campaignLayer: !!t.campaignId });
+    const linked = new Set(all.flatMap((t) => t.entityIds));
+    const unplacedEvents = (await this.storage.listEntities(scope.world.id, { campaignId }))
+      .filter((e) => e.type === "event" && !linked.has(e.id))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((e) => ({ id: e.id, slug: e.slug, name: e.name, summary: e.summary }));
+    const e = await this.storage.getEntityBySlug(scope.world.id, TIMELINE_SLUG);
+    const pageOk = e && e.status !== "rejected" && (!e.campaignId || e.campaignId === campaignId);
+    let pageLines = 0;
+    if (pageOk && !all.length) {
+      const page = await this.storage.getPage(e.id, { campaignId });
+      for (const sec of page?.sections ?? []) if (scope.spoilers || sec.visibility === "public") pageLines += timelineLines(sec.bodyMd).entries.length;
+    }
+    const removed = (await this.storage.listTimelineEntries(scope.world.id, { campaignId, includeRemoved: true }))
+      .filter((t) => t.removed && (scope.spoilers || t.visibility === "public"))
+      .reverse();
+    return { page: pageOk ? { id: e.id, slug: e.slug, name: e.name, summary: e.summary } : null, entries, hidden: all.length - shown.length, pageLines, unplacedEvents, asOf, removed };
+  }
+
+  /**
+   * A campaign's timeline (SPEC "Timelines"): world history first, then chapter > scene > what was saved in that
+   * scene. Story time is free text, so play is ordered by chapter and scene number. Rejected updates are left
+   * out; the player view shows only updates the PC knows.
+   */
+  async campaignTimeline(scope: Scope): Promise<CampaignTimeline | null> {
+    const c = scope.campaign;
+    if (!c) return null;
+    const world = await this.worldTimeline(scope);
+    const all = (await this.storage.listUpdates(c.id)).filter((u) => u.status !== "rejected");
+    const { shown, hidden } = await this.visibleUpdates(scope, all);
+    const views = await Promise.all(shown.map((u) => this.updateView(u)));
+    const refs = new Map<string, Ref | null>();
+    const ref = async (id: string) => {
+      if (!refs.has(id)) refs.set(id, (await this.describe([id]))[0] ?? null);
+      return refs.get(id)!;
+    };
+    const scenes = (await this.storage.listScenes(c.id)).sort((a, b) => a.chapter - b.chapter || a.number - b.number);
+    const sceneIds = new Set(scenes.map((s) => s.id));
+    const chapters = await this.storage.listChapters(c.id);
+    const numbers = new Set<number>([...chapters.map((ch) => ch.number), ...scenes.map((s) => s.chapter), ...shown.map((u) => u.chapter ?? c.currentChapter)]);
+    const out: TimelineChapter[] = [];
+    for (const n of [...numbers].sort((a, b) => a - b)) {
+      const ch = chapters.find((x) => x.number === n);
+      const tlScenes: TimelineScene[] = [];
+      for (const sc of scenes.filter((s) => s.chapter === n)) {
+        const present = [];
+        for (const id of sc.presentEntityIds) {
+          const r = await ref(id);
+          if (r) present.push(r);
+        }
+        tlScenes.push({
+          id: sc.id,
+          number: sc.number,
+          place: sc.placeEntityId ? await ref(sc.placeEntityId) : null,
+          present,
+          summary: sc.summaryMd,
+          logged: !!sc.loggedAt,
+          updates: views.filter((v) => v.update.sceneId === sc.id),
+        });
+      }
+      const loose = views.filter((v) => (!v.update.sceneId || !sceneIds.has(v.update.sceneId)) && (v.update.chapter ?? c.currentChapter) === n);
+      out.push({ number: n, title: ch?.title ?? null, summary: ch?.summaryMd ?? "", closed: !!ch?.closedAt, scenes: tlScenes, loose });
+    }
+    const lastLogged = [...scenes].reverse().find((s) => s.loggedAt);
+    return { world, chapters: out, hiddenUpdates: hidden, latest: lastLogged ? { chapter: lastLogged.chapter, number: lastLogged.number, id: lastLogged.id } : null };
   }
 
   /** GM notes are visible only with spoilers on. */

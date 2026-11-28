@@ -16,6 +16,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createServer } from "../src/server";
 
 const SPEC_TOOLS = [
+  "read_timeline",
+  "write_timeline",
   "list_worlds",
   "create_world",
   "create_entity",
@@ -79,7 +81,7 @@ async function playthrough() {
 }
 
 describe("M3: the server exposes every tool in the spec", () => {
-  it("lists all 19 tools in the spec (update_campaign and update_world included), each with a description and a JSON schema generated from Zod", async () => {
+  it("lists all 21 tools in the spec (update_campaign and update_world included), each with a description and a JSON schema generated from Zod", async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...SPEC_TOOLS].sort());

@@ -5,7 +5,7 @@
  * timestamps, JSON stored as text and validated with Zod at the storage boundary, booleans as integers.
  */
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import {
   ApprovalMode,
   Author,
@@ -181,6 +181,28 @@ export const threads = sqliteTable("threads", {
   openedChapter: integer("opened_chapter"),
   resolvedChapter: integer("resolved_chapter"),
 });
+
+/** World history entries (SPEC "Timelines"). Added after M8 with Parker's OK. */
+export const timelineEntries = sqliteTable(
+  "timeline_entries",
+  {
+    id: id(),
+    worldId: text("world_id")
+      .notNull()
+      .references(() => worlds.id),
+    campaignId: text("campaign_id").references(() => campaigns.id),
+    position: real("position").notNull(),
+    when: text("when_label").notNull().default(""),
+    title: text("title").notNull(),
+    bodyMd: text("body_md").notNull().default(""),
+    entityIds: json<string[]>("entity_ids").notNull(),
+    visibility: text("visibility", { enum: values(Visibility) }).notNull().default("public"),
+    source: text("source", { enum: values(Source) }).notNull(),
+    removed: integer("removed", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull().default(now()),
+  },
+  (t) => [index("timeline_entries_world").on(t.worldId, t.campaignId)],
+);
 
 export const chapters = sqliteTable("chapters", {
   id: id(),

@@ -3,6 +3,7 @@
  * `GM ONLY` block so it is easy not to read out (SPEC "Spoiler model").
  */
 import type {
+  TimelineEntry,
   CampaignOpened,
   ChangeGroup,
   ChapterClosed,
@@ -308,4 +309,38 @@ export function renderCampaignUpdated(c: Campaign, pcSheet: PcSheet | null): str
   if (settings.length) lines.push("", "## Settings", ...settings);
   if (pcSheet) lines.push("", "## PC sheet", "```json", JSON.stringify(pcSheet.data, null, 2), "```");
   return lines.join("\n");
+}
+
+/**
+ * The timeline as the GM reads it (SPEC "Timelines"): entries in order, each with its id (for write_timeline's
+ * entry_id and after), then secret entries in the GM ONLY block, each saying which public entry it follows.
+ */
+export function renderTimeline(scope: { world: World; campaign: Campaign | null }, entries: TimelineEntry[], names: Map<string, string>): string {
+  const head = scope.campaign ? `# Timeline: ${scope.world.name}, campaign "${scope.campaign.name}"` : `# Timeline: ${scope.world.name}`;
+  const asOf = scope.campaign?.asOfStoryTime ?? scope.world.asOfStoryTime;
+  const line = (t: TimelineEntry) => {
+    const pages = t.entityIds.map((id) => names.get(id)).filter(Boolean);
+    const bits = [`- ${t.when ? `**${t.when}**: ` : ""}${t.title}`];
+    if (t.bodyMd.trim()) bits.push(` - ${t.bodyMd.trim().replace(/\s*\n\s*/g, " ")}`);
+    const tail = [`id ${t.id}`, t.campaignId ? "this campaign" : null, t.source !== "canon" ? t.source : null, pages.length ? `pages: ${pages.join(", ")}` : null].filter(Boolean);
+    return `${bits.join("")} _(${tail.join(" · ")})_`;
+  };
+  const lines = [head, "Ordered oldest first. Story time is free text; the order is what counts."];
+  const pub = entries.filter((t) => t.visibility === "public");
+  const secret = entries.filter((t) => t.visibility === "secret");
+  lines.push("", ...(pub.length ? pub.map(line) : ["No entries yet. Add them with write_timeline."]));
+  if (asOf) lines.push("", `Story starts: ${asOf}`);
+  if (secret.length) {
+    lines.push("", GM_ONLY);
+    for (const t of secret) {
+      const prev = entries[entries.indexOf(t) - 1];
+      lines.push(`${line(t)}${prev ? ` (after "${prev.title}")` : " (first)"}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function renderTimelineWritten(t: TimelineEntry): string {
+  if (t.removed) return `Timeline entry "${t.title}" removed (kept in history; the user can restore it).`;
+  return `Timeline entry stored as **confirmed** (logged in the changelog): ${t.when ? `**${t.when}**: ` : ""}${t.title} _(id ${t.id}${t.campaignId ? ", this campaign" : ", world"}${t.visibility === "secret" ? ", secret" : ""})_`;
 }

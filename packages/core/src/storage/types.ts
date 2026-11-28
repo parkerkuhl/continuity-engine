@@ -238,6 +238,29 @@ export interface Thread {
 }
 export type ThreadPatch = Partial<Pick<Thread, "title" | "bodyMd" | "state" | "tags" | "resolvedChapter">>;
 
+/**
+ * One entry of world history on a timeline (SPEC "Timelines"). World entries have no campaign; a campaign's own
+ * entries (its additions to history) sit among them by `position`. `when` is free text ("Year 201"), so order
+ * comes from `position` only. Removing an entry sets `removed`; nothing is deleted.
+ */
+export interface TimelineEntry {
+  id: string;
+  worldId: string;
+  campaignId: string | null;
+  position: number;
+  when: string;
+  title: string;
+  bodyMd: string;
+  entityIds: string[];
+  visibility: Visibility;
+  source: Source;
+  removed: boolean;
+  createdAt: string;
+}
+export type NewTimelineEntry = Pick<TimelineEntry, "worldId" | "position" | "title"> &
+  Partial<Pick<TimelineEntry, "campaignId" | "when" | "bodyMd" | "entityIds" | "visibility" | "source">>;
+export type TimelineEntryPatch = Partial<Pick<TimelineEntry, "position" | "when" | "title" | "bodyMd" | "entityIds" | "visibility" | "source" | "removed">>;
+
 export interface Chapter {
   id: string;
   campaignId: string;
@@ -334,6 +357,13 @@ export interface Storage {
   updateScene(id: string, patch: ScenePatch, meta: WriteMeta): Promise<Scene>;
   getLatestScene(campaignId: string): Promise<Scene | null>;
   listScenes(campaignId: string): Promise<Scene[]>;
+
+  // timeline entries (world history; a campaign's own entries sit among the world's)
+  createTimelineEntry(input: NewTimelineEntry, meta: WriteMeta): Promise<TimelineEntry>;
+  updateTimelineEntry(id: string, patch: TimelineEntryPatch, meta: WriteMeta): Promise<TimelineEntry>;
+  getTimelineEntry(id: string): Promise<TimelineEntry | null>;
+  /** The world's entries plus the given campaign's, by position. Removed entries only with `includeRemoved`. */
+  listTimelineEntries(worldId: string, opts?: { campaignId?: string | null; includeRemoved?: boolean }): Promise<TimelineEntry[]>;
 
   // threads, chapters, GM notes, voice anchor, PC sheet
   createThread(input: { campaignId: string; title: string; bodyMd?: string; tags?: string[]; openedChapter?: number | null }, meta: WriteMeta): Promise<Thread>;
