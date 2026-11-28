@@ -380,7 +380,7 @@ export class PgStorage implements Storage {
     return filter.entityId ? rows.filter((u) => u.entityIds.includes(filter.entityId!)) : rows;
   }
 
-  async listKnowers(targetType: "update" | "section", targetId: string): Promise<string[]> {
+  async listKnowers(targetType: "update" | "section" | "timeline_entry", targetId: string): Promise<string[]> {
     const rows = await this.db
       .select({ id: s.knowledge.holderEntityId })
       .from(s.knowledge)
@@ -513,6 +513,26 @@ export class PgStorage implements Storage {
 
   async getTimelineEntry(id: string): Promise<TimelineEntry | null> {
     return (await this.db.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, id)).limit(1).then(first)) ?? null;
+  }
+
+  async addTimelineEntryKnowers(entryId: string, holderIds: string[], meta: WriteMeta): Promise<string[]> {
+    return this.write("timeline_entry", meta, async (tx) => {
+      const entry = await tx.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, entryId)).limit(1).then(first);
+      if (!entry) throw new StorageError("not_found", `timeline entry ${entryId} not found`);
+      for (const eid of holderIds) await this.requireEntity(tx, eid);
+      const before = (
+        await tx
+          .select({ id: s.knowledge.holderEntityId })
+          .from(s.knowledge)
+          .where(and(eq(s.knowledge.targetType, "timeline_entry"), eq(s.knowledge.targetId, entryId)))
+      ).map((r) => r.id);
+      const fresh = [...new Set(holderIds)].filter((id) => !before.includes(id));
+      if (fresh.length) {
+        await tx.insert(s.knowledge).values(fresh.map((holderEntityId) => ({ holderEntityId, targetType: "timeline_entry" as const, targetId: entryId })));
+      }
+      const after = [...before, ...fresh];
+      return { result: after, objectId: entryId, before: { ...entry, knows: before }, after: { ...entry, knows: after } };
+    });
   }
 
   async listTimelineEntries(worldId: string, opts: { campaignId?: string | null; includeRemoved?: boolean } = {}): Promise<TimelineEntry[]> {

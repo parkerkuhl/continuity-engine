@@ -117,10 +117,16 @@ export async function HistoryList({ scope, tl, path, editable = true }: { scope:
                       <LockIcon className="h-[12px] w-[12px]" /> Secret
                     </span>
                   )}
+                  {secret && e.knownByPc && <span className="pill bg-accent-tint text-accent-ink">PC knows</span>}
                   {e.campaignLayer && <span className="pill bg-warn-soft text-warn">This campaign</span>}
                   {t.source !== "canon" && <span className="pill bg-sunken text-muted">{t.source}</span>}
                 </div>
                 {t.bodyMd.trim() && <Markdown links={links}>{t.bodyMd}</Markdown>}
+                {secret && editable && (
+                  <p className="text-[12.5px] text-faint">
+                    {e.knows.length > 0 ? `Known by ${e.knows.map((k) => k.name).join(", ")}` : "Nobody in the story knows this yet"}
+                  </p>
+                )}
                 {e.entities.length > 0 && (
                   <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[12.5px]">
                     {e.entities.map((p) => (

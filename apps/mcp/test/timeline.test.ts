@@ -14,7 +14,7 @@ async function connect() {
   await client.connect(b);
   return async (name: string, args: Record<string, unknown> = {}) => {
     const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
-    return { text: r.content[0]!.text, status: JSON.parse(r.content[1]!.text) as Record<string, unknown>, isError: !!r.isError };
+    return { text: r.content[0]!.text, status: JSON.parse(r.content[1]?.text ?? "{}") as Record<string, unknown>, isError: !!r.isError };
   };
 }
 
@@ -28,7 +28,7 @@ describe("Timelines over MCP", () => {
     expect(first.isError).toBe(false);
     expect(first.text).toMatch(/stored as \*\*confirmed\*\*/);
     const night = await call("write_timeline", { world_id: worldId, when: "Year 201", title: "The Night of No Lights", entities: ["the spire"] });
-    await call("write_timeline", { world_id: worldId, when: "Year 200", title: "The Guild sells the lights", visibility: "secret", after: first.status.entry_id });
+    const guild = await call("write_timeline", { world_id: worldId, when: "Year 200", title: "The Guild sells the lights", visibility: "secret", after: first.status.entry_id });
     const bad = await call("write_timeline", { world_id: worldId, title: "x", entities: ["nowhere"] });
     expect(bad.isError).toBe(true);
 
@@ -52,5 +52,15 @@ describe("Timelines over MCP", () => {
     const removed = await call("write_timeline", { campaign_id: campaignId, entry_id: night.status.entry_id, remove: true });
     expect(removed.status.status).toBe("removed");
     expect((await call("read_timeline", { world_id: worldId })).text).not.toContain("No Lights");
+
+    // A secret entry is learned in play: log_scene secrets_learned with the entry id.
+    expect((await call("read_timeline", { campaign_id: campaignId })).text).toContain("Nobody in the story knows it yet");
+    const asha = await call("create_entity", { world_id: worldId, campaign_id: campaignId, type: "character", name: "Asha", source: "invention", summary: "The PC." }); expect(asha.isError).toBe(false);
+    const logged = await call("log_scene", { campaign_id: campaignId, summary: "Asha finds the ledger.", present: ["asha"], updates: [], secrets_learned: [{ timeline_entry: guild.status.entry_id, by: ["asha"] }] });
+    expect(logged.isError).toBe(false);
+    expect(logged.text).toContain("Timeline secrets learned:");
+    expect((await call("read_timeline", { campaign_id: campaignId })).text).toContain("Known by: asha");
+    const publicOne = await call("log_scene", { campaign_id: campaignId, summary: "x", present: ["asha"], updates: [], secrets_learned: [{ timeline_entry: first.status.entry_id, by: ["asha"] }] });
+    expect(publicOne.isError).toBe(true);
   });
 });

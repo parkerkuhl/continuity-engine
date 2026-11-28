@@ -44,7 +44,7 @@ import type { ConflictRef } from "../enums";
 import type { Campaign, NewSection, Section, Storage, World, WriteMeta } from "../storage/types";
 import { PageFormatError, parseEntityPage, parseSectionList, renderEntityPage, renderFrontMatter, renderSectionList, splitFrontMatter } from "./entity-page";
 import { check, escapeBody, heading, sections, splitOptionalFrontMatter } from "./multi";
-import { applyTimeline, checkTimelinePages, exportTimelineFile, parseTimelineFile, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
+import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, secretPositions, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 import { applyWorldImport, entityPath, exportWorld, LOAD_GUIDE, planWorldImport, type Files } from "./world";
 
 export const CAMPAIGN_FILE = "campaign.md";
@@ -234,7 +234,7 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     put(`log/${pad(u.seq, width)}.md`, `${fm}${ensureNewline(u.bodyMd)}`);
   }
 
-  const timeline = await exportTimelineFile(storage, world.id, campaignId, slugOf);
+  const timeline = await exportTimelineFile(storage, world.id, campaignId, slugOf, async (id) => slugs(await storage.listKnowers("timeline_entry", id)).sort());
   if (timeline) put(TIMELINE_FILE, timeline);
 
   const usedGm = new Set<string>();
@@ -314,7 +314,7 @@ function planCampaign(files: Files): CampaignPlan {
   if (found.length !== 1) throw new Error(`expected exactly one campaigns/<slug>/${CAMPAIGN_FILE}, found ${found.length}`);
   const root = found[0]!.slice(0, -CAMPAIGN_FILE.length);
   const own = [...files].filter(([p]) => p.startsWith(root) && p.endsWith(".md")).sort(([a], [b]) => a.localeCompare(b));
-  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], log: [], gm: [], timeline: [] };
+  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], log: [], gm: [], timeline: EMPTY_TIMELINE };
 
   for (const [path, md] of own) {
     const rel = path.slice(root.length);
@@ -384,7 +384,7 @@ function planCampaign(files: Files): CampaignPlan {
 type WorldIndex = Map<string, Set<string>>;
 
 /** `taken`: slugs already used in the target world by other campaigns' own pages (slugs are unique per world). */
-function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>): void {
+function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, worldSecrets: Set<number>): void {
   const known = new Set(world.keys());
   const pageKeys = new Map<string, Set<string>>();
   for (const { path, page } of plan.pages) {
@@ -417,7 +417,7 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>): vo
   }
 
   const root = plan.root;
-  checkTimelinePages(plan.timeline, known, `${root}${TIMELINE_FILE}`);
+  checkTimelinePages(plan.timeline, known, `${root}${TIMELINE_FILE}`, worldSecrets);
   const labels = new Set<string>();
   const chapterNumbers = new Set<number>();
   for (const c of plan.chapters) {
@@ -490,7 +490,8 @@ export async function importCampaign(
     worldPlan = planWorldImport(worldFiles);
     index = new Map(worldPlan.pages.map(({ page }) => [page.slug!, new Set((page.sections ?? []).map((s) => s.key ?? slugify(s.heading)))]));
   }
-  validate(plan, index, taken);
+  const worldSecrets = secretPositions(existing ? (await storage.listTimelineEntries(existing.id, { campaignId: null })).filter((t) => !t.campaignId) : worldPlan!.timeline.entries.map((t) => t.attrs));
+  validate(plan, index, taken, worldSecrets);
 
   // ---- writes ----
   const meta = opts.meta;

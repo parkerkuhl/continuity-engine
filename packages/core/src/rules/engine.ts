@@ -232,15 +232,23 @@ export interface SceneLogged {
   pcSheet: PcSheet | null;
   /** Secret sections someone learned this scene, with everyone who now knows each. */
   secretsLearned: { entity: Entity; section: Section; knowers: Entity[] }[];
+  /** Secret timeline entries someone learned this scene, with everyone who now knows each. */
+  historyLearned: { entry: TimelineEntry; knowers: Entity[] }[];
   /** A voice audit lands on this scene (every VOICE_AUDIT_SCENES logged scenes in a chapter). */
   voiceAuditDue: boolean;
 }
 
-export const SecretLearned = z.object({
-  entity: z.string().min(1),
-  section: Kebab,
-  by: z.array(z.string().min(1)).min(1),
-});
+/** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
+export const SecretLearned = z
+  .object({
+    entity: z.string().min(1).optional(),
+    section: Kebab.optional(),
+    timeline_entry: z.string().min(1).optional(),
+    by: z.array(z.string().min(1)).min(1),
+  })
+  .refine((x) => (x.timeline_entry ? !x.entity && !x.section : !!x.entity && !!x.section), {
+    message: "give entity and section for a secret section, or timeline_entry for a secret timeline entry",
+  });
 export type SecretLearned = z.input<typeof SecretLearned>;
 
 export const ThreadChange = z.object({
@@ -710,10 +718,24 @@ export class RulesEngine {
       pcData = merged;
     }
     const secretPlan: { entity: Entity; section: Section; by: Entity[] }[] = [];
+    const historyPlan: { entry: TimelineEntry; by: Entity[] }[] = [];
     for (const raw of input.secretsLearned ?? []) {
       const p = SecretLearned.safeParse(raw);
       if (!p.success) return refuse("invalid", `Secret learned: ${p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
-      const r = await this.resolve(campaign, p.data.entity);
+      if (p.data.timeline_entry) {
+        const entry = await this.storage.getTimelineEntry(p.data.timeline_entry);
+        if (!entry || entry.removed || entry.worldId !== campaign.worldId || (entry.campaignId && entry.campaignId !== campaign.id)) {
+          return refuse("not_found", `No timeline entry ${p.data.timeline_entry} in this campaign. Call read_timeline for entry ids.`);
+        }
+        if (entry.visibility !== "secret") {
+          return refuse("invalid", `Timeline entry "${entry.title}" is public, so there is nothing to learn. Only list secret entries in secrets_learned.`);
+        }
+        const by = await this.resolveAll(campaign, p.data.by);
+        if (!by.ok) return by;
+        historyPlan.push({ entry, by: by.value });
+        continue;
+      }
+      const r = await this.resolve(campaign, p.data.entity!);
       if (!r.ok) return r;
       const read = await this.requireRead(input.sessionId, r.value);
       if (!read.ok) return read;
@@ -795,6 +817,16 @@ export class RulesEngine {
       }
       secretsLearned.push({ entity, section, knowers });
     }
+    const historyLearned: SceneLogged["historyLearned"] = [];
+    for (const { entry, by } of historyPlan) {
+      const ids = await this.storage.addTimelineEntryKnowers(entry.id, by.map((e) => e.id), AI(`log_scene: secret timeline entry "${entry.title}" learned`));
+      const knowers: Entity[] = [];
+      for (const id of ids) {
+        const e = await this.storage.getEntity(id);
+        if (e) knowers.push(e);
+      }
+      historyLearned.push({ entry, knowers });
+    }
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     let voiceAuditDue = false;
     if (anchor) {
@@ -802,7 +834,7 @@ export class RulesEngine {
       await this.storage.setVoiceAnchor({ ...anchor, scenesSinceAudit: count }, AI("log_scene"));
       voiceAuditDue = count % VOICE_AUDIT_SCENES === 0;
     }
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, voiceAuditDue });
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, historyLearned, voiceAuditDue });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
@@ -1618,6 +1650,7 @@ export class RulesEngine {
    * ("start" puts it first); a new entry without it goes last. Removing keeps the row, marked removed.
    */
   async writeTimeline(input: TimelineWrite & { sessionId?: string; worldId?: string }): Promise<Result<TimelineEntry>> {
+    // `knows` (who in the story knows a secret entry) is checked in timelineWrite, before anything is written.
     const where = await this.timelineScope(input);
     if (!where.ok) return where;
     if (input.source === "ruling") return refuse("invalid", "source must be canon, invention or unverified; rulings come from the user (record_ruling).");
@@ -1710,6 +1743,19 @@ export class RulesEngine {
       entityIds = [...new Set(entityIds)];
     }
 
+    let knowers: string[] | null = null;
+    if (w.knows) {
+      if ((w.visibility ?? existing?.visibility ?? "public") !== "secret") {
+        return refuse("invalid", "knows is for secret entries: everyone can know a public one. Pass visibility: secret, or leave knows out.");
+      }
+      knowers = [];
+      for (const ref of w.knows) {
+        const r = await this.resolveIn(world.id, campaign?.id ?? null, ref);
+        if (!r.ok) return r;
+        knowers.push(r.value.id);
+      }
+    }
+
     let position: number | undefined;
     if (w.after !== undefined) {
       const others = list.filter((t) => t.id !== existing?.id);
@@ -1732,16 +1778,18 @@ export class RulesEngine {
       ...(w.source && { source: w.source }),
       ...(existing?.removed && w.remove === false && { removed: false }),
     };
+    let entry: TimelineEntry;
     if (existing) {
       if (fields.title !== undefined && !fields.title.trim()) return refuse("invalid", "A timeline entry needs a title.");
-      return ok(await this.storage.updateTimelineEntry(existing.id, fields, meta));
-    }
-    return ok(
-      await this.storage.createTimelineEntry(
+      entry = await this.storage.updateTimelineEntry(existing.id, fields, meta);
+    } else {
+      entry = await this.storage.createTimelineEntry(
         { worldId: world.id, campaignId: campaign?.id ?? null, source: meta.author === "user" ? "canon" : "invention", ...fields, position: position!, title: w.title! },
         meta,
-      ),
-    );
+      );
+    }
+    if (knowers?.length) await this.storage.addTimelineEntryKnowers(entry.id, knowers, { ...meta, reason: `${meta.reason ?? "timeline"}: who knows "${entry.title}"` });
+    return ok(entry);
   }
 
   // ================= helpers =================
@@ -1812,6 +1860,8 @@ export const TimelineWrite = z.object({
   source: Source.optional(),
   after: z.string().optional(),
   remove: z.boolean().optional(),
+  /** Secret entries only: who in the story knows it. Naming the PC shows it in the player view. Adds to the list. */
+  knows: z.array(z.string()).optional(),
 });
 export type TimelineWrite = z.infer<typeof TimelineWrite>;
 

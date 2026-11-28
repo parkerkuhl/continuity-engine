@@ -140,6 +140,10 @@ export interface TimelineEntryView {
   entities: Ref[];
   /** A campaign's own entry (its addition to world history), not the world's. */
   campaignLayer: boolean;
+  /** A secret entry the PC has learned in play (so the player view shows it). */
+  knownByPc: boolean;
+  /** Who in the story knows a secret entry. GM view only; empty in the player view. */
+  knows: Ref[];
 }
 
 /** The world timeline (SPEC "Timelines"): world history entries in order, then the moment the story starts. */
@@ -147,7 +151,7 @@ export interface WorldTimeline {
   /** The world's Timeline page, if any: its summary is shown as the timeline's intro. */
   page: Pick<Entity, "id" | "slug" | "name" | "summary"> | null;
   entries: TimelineEntryView[];
-  /** Secret entries the player view left out. */
+  /** Secret entries the player view left out (the PC hasn't learned them). */
   hidden: number;
   /** Dated lines on the Timeline page ("- **Year 201**: ...") that could become entries; only while there are no entries. */
   pageLines: number;
@@ -591,9 +595,16 @@ export class WebViews {
     const campaignId = scope.campaign?.id ?? null;
     const asOf = scope.campaign?.asOfStoryTime ?? scope.world.asOfStoryTime ?? null;
     const all = await this.storage.listTimelineEntries(scope.world.id, { campaignId });
-    const shown = scope.spoilers ? all : all.filter((t) => t.visibility === "public");
+    // Who knows a secret entry. Only this scope's characters count (another campaign's PC may know a world entry).
+    const inScope = new Set((await this.storage.listEntities(scope.world.id, { campaignId })).map((e) => e.id));
+    const knowersOf = async (id: string) => (await this.storage.listKnowers("timeline_entry", id)).filter((k) => inScope.has(k));
     const entries: TimelineEntryView[] = [];
-    for (const t of shown) entries.push({ entry: t, entities: await this.describe(t.entityIds), campaignLayer: !!t.campaignId });
+    for (const t of all) {
+      const knows = t.visibility === "secret" ? await knowersOf(t.id) : [];
+      const knownByPc = !!scope.pc && knows.includes(scope.pc.id);
+      if (!scope.spoilers && t.visibility === "secret" && !knownByPc) continue;
+      entries.push({ entry: t, entities: await this.describe(t.entityIds), campaignLayer: !!t.campaignId, knownByPc, knows: scope.spoilers ? await this.describe(knows) : [] });
+    }
     const linked = new Set(all.flatMap((t) => t.entityIds));
     const unplacedEvents = (await this.storage.listEntities(scope.world.id, { campaignId }))
       .filter((e) => e.type === "event" && !linked.has(e.id))
@@ -606,6 +617,7 @@ export class WebViews {
       const page = await this.storage.getPage(e.id, { campaignId });
       for (const sec of page?.sections ?? []) if (scope.spoilers || sec.visibility === "public") pageLines += timelineLines(sec.bodyMd).entries.length;
     }
+    const shown = entries.map((e) => e.entry);
     const removed = (await this.storage.listTimelineEntries(scope.world.id, { campaignId, includeRemoved: true }))
       .filter((t) => t.removed && (scope.spoilers || t.visibility === "public"))
       .reverse();

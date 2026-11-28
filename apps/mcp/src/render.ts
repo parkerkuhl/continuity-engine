@@ -218,6 +218,9 @@ export function renderLogged(r: SceneLogged): string {
   if (refused.length) lines.push("", "Fix the refused updates and log them again with log_scene; the stored ones are kept.");
   if (stored.some((x) => x.ok && x.status === "proposed")) lines.push("Proposed updates are soft canon until the user approves them.");
   if (r.threads.length) lines.push("", "Threads:", ...r.threads.map((t) => `- ${t.title} [${t.state}]`));
+  if (r.historyLearned.length) {
+    lines.push("", "Timeline secrets learned:", ...r.historyLearned.map((x) => `- "${x.entry.title}": now known by ${x.knowers.map((k) => k.name).join(", ")}`));
+  }
   if (r.secretsLearned.length) {
     lines.push("", "Secrets learned:", ...r.secretsLearned.map((x) => `- "${x.section.heading}" of ${x.entity.name}: now known by ${x.knowers.map((k) => k.name).join(", ")}`));
   }
@@ -315,7 +318,12 @@ export function renderCampaignUpdated(c: Campaign, pcSheet: PcSheet | null): str
  * The timeline as the GM reads it (SPEC "Timelines"): entries in order, each with its id (for write_timeline's
  * entry_id and after), then secret entries in the GM ONLY block, each saying which public entry it follows.
  */
-export function renderTimeline(scope: { world: World; campaign: Campaign | null }, entries: TimelineEntry[], names: Map<string, string>): string {
+export function renderTimeline(
+  scope: { world: World; campaign: Campaign | null },
+  entries: TimelineEntry[],
+  names: Map<string, string>,
+  knows: Map<string, string[]> = new Map(),
+): string {
   const head = scope.campaign ? `# Timeline: ${scope.world.name}, campaign "${scope.campaign.name}"` : `# Timeline: ${scope.world.name}`;
   const asOf = scope.campaign?.asOfStoryTime ?? scope.world.asOfStoryTime;
   const line = (t: TimelineEntry) => {
@@ -334,7 +342,8 @@ export function renderTimeline(scope: { world: World; campaign: Campaign | null 
     lines.push("", GM_ONLY);
     for (const t of secret) {
       const prev = entries[entries.indexOf(t) - 1];
-      lines.push(`${line(t)}${prev ? ` (after "${prev.title}")` : " (first)"}`);
+      const who = (knows.get(t.id) ?? []).map((id) => names.get(id)).filter(Boolean);
+      lines.push(`${line(t)}${prev ? ` (after "${prev.title}")` : " (first)"}${who.length ? `. Known by: ${who.join(", ")}` : ". Nobody in the story knows it yet"}`);
     }
   }
   return lines.join("\n");

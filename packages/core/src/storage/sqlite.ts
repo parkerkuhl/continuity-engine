@@ -361,7 +361,7 @@ export class SqliteStorage implements Storage {
     return filter.entityId ? rows.filter((u) => u.entityIds.includes(filter.entityId!)) : rows;
   }
 
-  async listKnowers(targetType: "update" | "section", targetId: string): Promise<string[]> {
+  async listKnowers(targetType: "update" | "section" | "timeline_entry", targetId: string): Promise<string[]> {
     return this.db
       .select({ id: s.knowledge.holderEntityId })
       .from(s.knowledge)
@@ -494,6 +494,28 @@ export class SqliteStorage implements Storage {
 
   async getTimelineEntry(id: string): Promise<TimelineEntry | null> {
     return this.db.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, id)).get() ?? null;
+  }
+
+  async addTimelineEntryKnowers(entryId: string, holderIds: string[], meta: WriteMeta): Promise<string[]> {
+    return this.write("timeline_entry", meta, (tx) => {
+      const entry = tx.select().from(s.timelineEntries).where(eq(s.timelineEntries.id, entryId)).get();
+      if (!entry) throw new StorageError("not_found", `timeline entry ${entryId} not found`);
+      for (const eid of holderIds) this.requireEntity(tx, eid);
+      const before = tx
+        .select({ id: s.knowledge.holderEntityId })
+        .from(s.knowledge)
+        .where(and(eq(s.knowledge.targetType, "timeline_entry"), eq(s.knowledge.targetId, entryId)))
+        .all()
+        .map((r) => r.id);
+      const fresh = [...new Set(holderIds)].filter((id) => !before.includes(id));
+      if (fresh.length) {
+        tx.insert(s.knowledge)
+          .values(fresh.map((holderEntityId) => ({ holderEntityId, targetType: "timeline_entry" as const, targetId: entryId })))
+          .run();
+      }
+      const after = [...before, ...fresh];
+      return { result: after, objectId: entryId, before: { ...entry, knows: before }, after: { ...entry, knows: after } };
+    });
   }
 
   async listTimelineEntries(worldId: string, opts: { campaignId?: string | null; includeRemoved?: boolean } = {}): Promise<TimelineEntry[]> {

@@ -450,9 +450,16 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           .default([]),
         pc_changes: PcSheetData.passthrough().optional().describe("fields to merge into the PC sheet: name, stats, health, stress, inventory, bonds, trackers, flaw_notes"),
         secrets_learned: z
-          .array(z.object({ entity: z.string().describe("the page the secret is on"), section: kebab.describe("key of the secret section"), by: z.array(z.string()).min(1).describe("who learned it; include the PC if they did") }))
+          .array(
+            z.object({
+              entity: z.string().optional().describe("the page the secret is on"),
+              section: kebab.optional().describe("key of the secret section"),
+              timeline_entry: z.string().optional().describe("or: the id of a secret timeline entry (from read_timeline), instead of entity and section"),
+              by: z.array(z.string()).min(1).describe("who learned it; include the PC if they did"),
+            }),
+          )
           .default([])
-          .describe("secret sections someone learned this scene; the PC learning one shows it in the player view"),
+          .describe("secret sections or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
       },
     },
     (a) =>
@@ -588,12 +595,14 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         }
         const r = await engine.readTimeline(where);
         if (!r.ok) return refused(r.refusal);
+        const knows = new Map<string, string[]>();
+        for (const t of r.value.entries.filter((x) => x.visibility === "secret")) knows.set(t.id, await engine.storage.listKnowers("timeline_entry", t.id));
         const names = new Map<string, string>();
-        for (const id of new Set(r.value.entries.flatMap((t) => t.entityIds))) {
+        for (const id of new Set([...r.value.entries.flatMap((t) => t.entityIds), ...[...knows.values()].flat()])) {
           const e = await engine.storage.getEntity(id);
-          if (e) names.set(id, e.slug);
+          if (e && (!e.campaignId || e.campaignId === r.value.campaign?.id)) names.set(id, e.slug);
         }
-        return reply(md.renderTimeline(r.value, r.value.entries, names), { entries: r.value.entries.length });
+        return reply(md.renderTimeline(r.value, r.value.entries, names, knows), { entries: r.value.entries.length });
       })(),
   );
 
@@ -602,7 +611,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     {
       title: "Write timeline",
       description:
-        "Adds, changes, moves or removes one timeline entry of in-world history. Without entry_id it adds one (title required; it goes last unless after is given). Pass after (an entry id, or \"start\") to place or move it. While building the world pass world_id: entries are the world's. During play pass campaign_id: new entries are this campaign's own history (an existing entry is changed where it lives). remove: true takes an entry off the timeline (kept in history). Story events during play belong in log_scene, not here.",
+        "Adds, changes, moves or removes one timeline entry of in-world history. A secret entry stays out of the player view until the PC knows it: pass knows here, or name it in log_scene secrets_learned when the PC finds out. Without entry_id it adds one (title required; it goes last unless after is given). Pass after (an entry id, or \"start\") to place or move it. While building the world pass world_id: entries are the world's. During play pass campaign_id: new entries are this campaign's own history (an existing entry is changed where it lives). remove: true takes an entry off the timeline (kept in history). Story events during play belong in log_scene, not here.",
       inputSchema: {
         campaign_id: z.string().optional(),
         world_id: z.string().optional().describe("while building the world, with no campaign open"),
@@ -614,6 +623,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         visibility: Visibility.optional().describe("secret hides it in the player view"),
         source: z.enum(["canon", "invention", "unverified"]).optional(),
         after: z.string().optional().describe('place it after this entry id, or "start" for first'),
+        knows: z.array(z.string()).optional().describe("secret entries only: who in the story knows it (adds to the list); naming the PC shows it in the player view"),
         remove: z.boolean().optional().describe("true takes the entry off the timeline; false puts a removed entry back"),
       },
     },

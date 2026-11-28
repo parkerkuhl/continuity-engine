@@ -12,7 +12,7 @@ import { ApprovalMode, Depth, type EntityType } from "../enums";
 import { slugify } from "../slug";
 import type { Entity, EntityPage, NewEntity, Storage, World, WriteMeta } from "../storage/types";
 import { PageFormatError, parseEntityPage, renderEntityPage, renderFrontMatter, splitFrontMatter } from "./entity-page";
-import { applyTimeline, checkTimelinePages, exportTimelineFile, parseTimelineFile, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
+import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 
 export type Files = Map<string, string>;
 
@@ -128,7 +128,7 @@ export function planWorldImport(files: Files): WorldImportPlan {
     if (prior) throw new PageFormatError(path, `id "${page.slug}" is also used by ${prior}`);
     seen.set(page.slug!, path);
   }
-  const timeline = files.has(timelinePath) ? parseTimelineFile(files.get(timelinePath)!, timelinePath) : [];
+  const timeline = files.has(timelinePath) ? parseTimelineFile(files.get(timelinePath)!, timelinePath) : EMPTY_TIMELINE;
   checkTimelinePages(timeline, new Set(seen.keys()), timelinePath);
   return { root, world: fmResult.data, pages, timeline };
 }

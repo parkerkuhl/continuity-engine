@@ -144,7 +144,8 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     listUpdates: async (campaignId, filter) => ((await campaign(campaignId)) ? inner.listUpdates(campaignId, filter) : []),
     addSectionKnowers: async (sectionId, holderIds, meta) => ((await scoped.getSection(sectionId)) ? inner.addSectionKnowers(sectionId, holderIds, meta) : denied(`section ${sectionId}`)),
     listKnowers: async (targetType, targetId) => {
-      const visible = targetType === "update" ? await scoped.getUpdate(targetId) : await scoped.getSection(targetId);
+      const visible =
+        targetType === "update" ? await scoped.getUpdate(targetId) : targetType === "section" ? await scoped.getSection(targetId) : await scoped.getTimelineEntry(targetId);
       return visible ? inner.listKnowers(targetType, targetId) : [];
     },
     createRuling: async (input, meta) =>
@@ -163,6 +164,7 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
       const t = await inner.getTimelineEntry(id);
       return t && (await world(t.worldId)) && (!t.campaignId || (await campaign(t.campaignId))) ? t : null;
     },
+    addTimelineEntryKnowers: async (id, holderIds, meta) => ((await scoped.getTimelineEntry(id)) ? inner.addTimelineEntryKnowers(id, holderIds, meta) : denied(`timeline entry ${id}`)),
     listTimelineEntries: async (worldId, opts) =>
       (await world(worldId)) ? inner.listTimelineEntries(worldId, { ...opts, campaignId: opts?.campaignId && (await campaign(opts.campaignId)) ? opts.campaignId : null }) : [],
 

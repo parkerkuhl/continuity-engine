@@ -97,6 +97,15 @@ const WRITES: WriteCase[] = [
     prepare: (c) => c.storage.createTimelineEntry({ worldId: c.world.id, position: 1, title: "The Compact" }, AI),
     run: (c, t) => c.storage.updateTimelineEntry(t.id, { removed: true }, AI),
   },
+  {
+    method: "addTimelineEntryKnowers",
+    objectType: "timeline_entry",
+    prepare: (c) => c.storage.createTimelineEntry({ worldId: c.world.id, position: 1, title: "The Compact" }, AI),
+    run: async (c, t) => {
+      await c.storage.addTimelineEntryKnowers(t.id, [c.rickard.id], AI);
+      return { id: t.id };
+    },
+  },
   { method: "createThread", objectType: "thread", run: async (c) => c.storage.createThread({ campaignId: (await camp(c)).id, title: "The debt" }, AI) },
   {
     method: "updateThread",

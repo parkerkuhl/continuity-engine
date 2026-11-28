@@ -159,6 +159,60 @@ describe("Timelines", () => {
     expect(gm.world.entries.map((e) => e.entry.title)).toContain("The Guild sells the lights");
     expect(gm.hiddenUpdates).toBe(0);
   });
+
+  it("reveals a secret entry to the PC through play: write_timeline knows, then log_scene secrets_learned", async () => {
+    const { storage, world, user } = await setup();
+    const { rickard } = await seed(storage, world.id);
+    const engine = new RulesEngine(storage);
+    const views = new WebViews(engine);
+    const pub = await engine.userWriteTimeline({ worldId: world.id, when: "Year 1", title: "The Compact" });
+    const guild = await engine.userWriteTimeline({ worldId: world.id, when: "Year 200", title: "The Guild sells the lights", visibility: "secret" });
+    if (!pub.ok || !guild.ok) throw new Error("setup");
+    const c = await storage.createCampaign({ worldId: world.id, ownerId: user.id, name: "Run", approvalMode: "autopilot" }, USER);
+    const pc = await storage.createEntity({ worldId: world.id, campaignId: c.id, type: "character", name: "Asha", source: "invention" }, AI);
+    await storage.setPcSheet({ campaignId: c.id, data: { name: "Asha" } }, USER);
+    const opened = await engine.openCampaign(c.id);
+    if (!opened.ok) throw new Error(opened.refusal.message);
+    const sessionId = opened.value.session.id;
+
+    // knows only goes with a secret entry; an NPC who knows doesn't show it to the player.
+    expect(await engine.writeTimeline({ sessionId, title: "x", knows: [rickard.slug] })).toMatchObject({ ok: false, refusal: { rule: "invalid" } });
+    const ship = await engine.writeTimeline({ sessionId, when: "Year 205", title: "Rickard sank the ship", visibility: "secret", knows: [rickard.slug] });
+    if (!ship.ok) throw new Error(ship.refusal.message);
+    const player = async () => (await views.worldTimeline((await views.scope({ worldId: world.id, campaignId: c.id }))!)).entries.map((e) => [e.entry.title, e.knownByPc]);
+    expect(await player()).toEqual([["The Compact", false]]);
+
+    // Refusals: a public entry, an unknown id. Nothing is written.
+    const scene = (x: object[]) => engine.logScene({ sessionId, summary: "Rickard confesses.", present: [], updates: [], secretsLearned: x as never });
+    expect(await scene([{ timeline_entry: pub.value.id, by: ["Asha"] }])).toMatchObject({ ok: false, refusal: { rule: "invalid" } });
+    expect(await scene([{ timeline_entry: "nope", by: ["Asha"] }])).toMatchObject({ ok: false, refusal: { rule: "not_found" } });
+    expect(await scene([{ timeline_entry: ship.value.id, entity: "rickard-snow", by: ["Asha"] }])).toMatchObject({ ok: false, refusal: { rule: "invalid" } });
+
+    const logged = await scene([{ timeline_entry: ship.value.id, by: ["Asha"] }, { timeline_entry: guild.value.id, by: ["Asha"] }]);
+    if (!logged.ok) throw new Error(logged.refusal.message);
+    expect(logged.value.historyLearned.map((h) => [h.entry.title, h.knowers.map((k) => k.name).sort()])).toEqual([
+      ["Rickard sank the ship", ["Asha", "Rickard Snow"]],
+      ["The Guild sells the lights", ["Asha"]],
+    ]);
+    expect(await player()).toEqual([
+      ["The Compact", false],
+      ["The Guild sells the lights", true],
+      ["Rickard sank the ship", true],
+    ]);
+    // Knowers are GM view only; the change is in the changelog.
+    expect((await views.worldTimeline((await views.scope({ worldId: world.id, campaignId: c.id }))!)).entries.every((e) => e.knows.length === 0)).toBe(true);
+    await engine.setSpoilers(c.id, true);
+    const gm = await views.worldTimeline((await views.scope({ worldId: world.id, campaignId: c.id }))!);
+    expect(gm.entries.find((e) => e.entry.id === ship.value.id)!.knows.map((k) => k.name).sort()).toEqual(["Asha", "Rickard Snow"]);
+    expect((await storage.listVersions({ objectType: "timeline_entry", objectId: guild.value.id })).length).toBe(2);
+    // Another campaign's PC doesn't learn it.
+    const other = await storage.createCampaign({ worldId: world.id, ownerId: user.id, name: "Other", approvalMode: "autopilot" }, USER);
+    await storage.createEntity({ worldId: world.id, campaignId: other.id, type: "character", name: "Bran", source: "invention" }, AI);
+    await storage.setPcSheet({ campaignId: other.id, data: { name: "Bran" } }, USER);
+    const otherView = await views.worldTimeline((await views.scope({ worldId: world.id, campaignId: other.id }))!);
+    expect(otherView.entries.map((e) => e.entry.title)).toEqual(["The Compact"]);
+    void pc;
+  });
 });
 
 describe("Timelines in the Markdown export", () => {
@@ -173,18 +227,33 @@ describe("Timelines in the Markdown export", () => {
     const c = await storage.createCampaign({ worldId: world.id, ownerId: user.id, name: "Run", approvalMode: "review" }, USER);
     await engine.userWriteTimeline({ worldId: world.id, campaignId: c.id, when: "Year 100", title: "Asha's grandmother sails", after: a.ok ? a.value.id : "" });
 
+    const pc = await storage.createEntity({ worldId: world.id, campaignId: c.id, type: "character", name: "Asha", source: "invention" }, AI);
+    const secretWorld = (await storage.listTimelineEntries(world.id)).find((t) => t.visibility === "secret")!;
+    await storage.addTimelineEntryKnowers(secretWorld.id, [pc.id, rickard.id], USER);
+    const own = await engine.userWriteTimeline({ worldId: world.id, campaignId: c.id, title: "Asha's secret", visibility: "secret" });
+    await storage.addTimelineEntryKnowers(own.ok ? own.value.id : "", [pc.id], USER);
+
     const files = await exportCampaign(storage, c.id);
     const worldFile = [...files.keys()].find((p) => p.endsWith("/timeline-entries.md") && p.startsWith("worlds/"))!;
     expect(files.get(worldFile)).toContain("## The Compact  <!-- {when: Year 1, position: 1} -->");
     expect(files.get(worldFile)).toContain("\\## not a heading");
     expect(files.get(worldFile)).not.toContain("Gone");
     expect(files.get("campaigns/run/timeline-entries.md")).toContain("Asha's grandmother sails");
+    expect(files.get("campaigns/run/timeline-entries.md")).toMatch(/^---\nworld_knows:/);
+    expect(files.get("campaigns/run/timeline-entries.md")).toContain("knows: [asha]");
+    expect(files.get(worldFile)).not.toContain("knows");
 
     const imported = await importCampaign(storage, files, { ownerId: user.id, meta: USER });
     const titles = async (worldId: string, campaignId: string) =>
       (await storage.listTimelineEntries(worldId, { campaignId })).map((t) => [t.when, t.title, t.visibility, t.source, t.entityIds.length, t.bodyMd]);
     expect(await titles(imported.world.id, imported.campaign.id)).toEqual(await titles(world.id, c.id));
     expect(await exportCampaign(storage, imported.campaign.id)).toEqual(files);
+    const newSecret = (await storage.listTimelineEntries(imported.world.id)).find((t) => t.visibility === "secret")!;
+    expect((await storage.listKnowers("timeline_entry", newSecret.id)).length).toBe(2);
+
+    const badKnower = new Map(files);
+    badKnower.set("campaigns/run/timeline-entries.md", files.get("campaigns/run/timeline-entries.md")!.replace("knows: [asha]", "knows: [nobody]"));
+    await expect(importCampaign(storage, badKnower, { ownerId: user.id, meta: USER })).rejects.toThrow(/knower "nobody"/);
 
     const broken = new Map(files);
     broken.set(worldFile, files.get(worldFile)!.replace("pages: [rickard-snow]", "pages: [nobody]"));

@@ -349,7 +349,7 @@ export interface Storage {
   /** Records that these entities know a section (a secret learned in play). Returns everyone who now knows it. */
   addSectionKnowers(sectionId: string, holderIds: string[], meta: WriteMeta): Promise<string[]>;
   /** Entity ids of everyone who knows the given update or section. */
-  listKnowers(targetType: "update" | "section", targetId: string): Promise<string[]>;
+  listKnowers(targetType: "update" | "section" | "timeline_entry", targetId: string): Promise<string[]>;
   createRuling(input: { worldId: string; campaignId?: string | null; text: string; origin: RulingOrigin }, meta: WriteMeta): Promise<Ruling>;
   /** World rulings plus, when given, that campaign's own. Oldest first. */
   listRulings(worldId: string, campaignId?: string | null): Promise<Ruling[]>;
@@ -362,6 +362,8 @@ export interface Storage {
   createTimelineEntry(input: NewTimelineEntry, meta: WriteMeta): Promise<TimelineEntry>;
   updateTimelineEntry(id: string, patch: TimelineEntryPatch, meta: WriteMeta): Promise<TimelineEntry>;
   getTimelineEntry(id: string): Promise<TimelineEntry | null>;
+  /** Who in the story knows a (secret) entry. Adds holders; returns everyone who now knows it. One versions row. */
+  addTimelineEntryKnowers(entryId: string, holderIds: string[], meta: WriteMeta): Promise<string[]>;
   /** The world's entries plus the given campaign's, by position. Removed entries only with `includeRemoved`. */
   listTimelineEntries(worldId: string, opts?: { campaignId?: string | null; includeRemoved?: boolean }): Promise<TimelineEntry[]>;
 
