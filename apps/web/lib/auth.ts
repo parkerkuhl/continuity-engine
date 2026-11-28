@@ -18,7 +18,7 @@ export async function supabase() {
         try {
           for (const { name, value, options } of list) jar.set(name, value, options);
         } catch {
-          // Server components can't set cookies; middleware refreshes the session instead.
+          // Server components can't set cookies; the proxy (proxy.ts) refreshes the session instead.
         }
       },
     },

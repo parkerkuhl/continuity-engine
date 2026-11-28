@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Local web app: browse and edit the wiki, review AI updates, toggle GM spoilers.",
   "scripts": {
-    "dev": "next dev -p 3100",
-    "build": "next build",
+    "dev": "next dev --webpack -p 3100",
+    "build": "next build --webpack",
     "start": "next start -p 3100",
     "typecheck": "tsc -p tsconfig.json",
     "e2e": "node e2e/run.mjs",
@@ -22,7 +22,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "better-sqlite3": "^13.2.0",
     "fflate": "0.8.2",
-    "next": "15.5.29",
+    "next": "16.4.6",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-markdown": "10.1.0"
