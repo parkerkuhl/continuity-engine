@@ -152,6 +152,31 @@ export async function editAliases(_: ActionState, f: FormData): Promise<ActionSt
   return done(f, "Aliases saved.");
 }
 
+/**
+ * Quick facts (SPEC "Quick facts"). The form sends every field it shows with its value as shown (`was-<key>`),
+ * so only the fields the user changed are written: in a campaign they go to the campaign layer and win there.
+ */
+export async function setFacts(_: ActionState, f: FormData): Promise<ActionState> {
+  const engine = (await app()).engine;
+  const groups: Record<"public" | "secret", Record<string, string | null>> = { public: {}, secret: {} };
+  for (const key of f.getAll("field").filter((k): k is string => typeof k === "string")) {
+    const value = (str(f, `fact-${key}`) ?? "").trim();
+    const secret = str(f, `secret-${key}`) === "1";
+    if (value === (str(f, `was-${key}`) ?? "") && secret === (str(f, `wassecret-${key}`) === "1")) continue;
+    groups[secret ? "secret" : "public"][key] = value || null;
+  }
+  const input = { entityId: req(f, "entityId"), campaignId: str(f, "campaignId") || null };
+  let changed = 0;
+  for (const vis of ["public", "secret"] as const) {
+    if (!Object.keys(groups[vis]).length) continue;
+    const r = await engine.userSetFacts({ ...input, facts: groups[vis], secret: vis === "secret" });
+    if (!r.ok) return fail(r.refusal.message);
+    changed += Object.keys(groups[vis]).length;
+  }
+  if (!changed) return fail("Nothing changed.");
+  return done(f, changed === 1 ? "Quick fact saved." : "Quick facts saved.");
+}
+
 /** Upgrade an unverified page once the user has checked it (SPEC Phase 0, path C). */
 export async function markCanon(_: ActionState, f: FormData): Promise<ActionState> {
   const r = await (await app()).engine.userEditEntity({ entityId: req(f, "entityId"), patch: { source: "canon" }, reason: "checked by the user" });

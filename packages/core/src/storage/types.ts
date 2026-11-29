@@ -7,6 +7,7 @@
  * and if it throws, nothing in storage changed.
  */
 import type {
+  Fact,
   ApprovalMode,
   Author,
   CampaignSettings,
@@ -92,6 +93,8 @@ export interface Entity {
   summary: string;
   /** A page Claude drafts is proposed until the user approves it (approval mode). Rejected pages drop out of lookups. */
   status: PageStatus;
+  /** Quick facts, world and campaign layers together (SPEC "Quick facts"). */
+  facts: Fact[];
 }
 
 /** An entity with its sections (world sections, plus the campaign's own when asked for a campaign). */
@@ -149,9 +152,10 @@ export interface NewEntity {
   summary?: string;
   status?: PageStatus; // defaults to confirmed
   sections?: NewSection[];
+  facts?: Fact[];
 }
 
-export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status">>;
+export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts">>;
 export type SectionPatch = Partial<Pick<Section, "heading" | "bodyMd" | "visibility" | "order" | "lockedByUser">>;
 export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime">>;
 
@@ -349,7 +353,9 @@ export interface Storage {
   /** Records that these entities know a section (a secret learned in play). Returns everyone who now knows it. */
   addSectionKnowers(sectionId: string, holderIds: string[], meta: WriteMeta): Promise<string[]>;
   /** Entity ids of everyone who knows the given update or section. */
-  listKnowers(targetType: "update" | "section" | "timeline_entry", targetId: string): Promise<string[]>;
+  listKnowers(targetType: "update" | "section" | "timeline_entry" | "fact", targetId: string): Promise<string[]>;
+  /** Records that these entities know one of a page's (secret) quick facts. Returns everyone who now knows it. */
+  addFactKnowers(entityId: string, factId: string, holderIds: string[], meta: WriteMeta): Promise<string[]>;
   createRuling(input: { worldId: string; campaignId?: string | null; text: string; origin: RulingOrigin }, meta: WriteMeta): Promise<Ruling>;
   /** World rulings plus, when given, that campaign's own. Oldest first. */
   listRulings(worldId: string, campaignId?: string | null): Promise<Ruling[]>;

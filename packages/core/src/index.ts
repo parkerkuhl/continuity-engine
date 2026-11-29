@@ -13,6 +13,7 @@ export { exportCampaign, importCampaign, isCampaignExport, sceneLabel, CAMPAIGN_
 export { exportWorld, importWorld, planWorldImport, applyWorldImport, readFiles, writeFiles, entityPath, renderLoadGuide, type Files } from "./markdown/world";
 export * from "./rules/result";
 export * from "./rules/precedence";
+export * from "./rules/facts";
 export * from "./rules/engine";
 export * from "./rules/views";
 export * from "./rules/timeline";

@@ -144,6 +144,13 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     listUpdates: async (campaignId, filter) => ((await campaign(campaignId)) ? inner.listUpdates(campaignId, filter) : []),
     addSectionKnowers: async (sectionId, holderIds, meta) => ((await scoped.getSection(sectionId)) ? inner.addSectionKnowers(sectionId, holderIds, meta) : denied(`section ${sectionId}`)),
     listKnowers: async (targetType, targetId) => {
+      if (targetType === "fact") {
+        // A fact id is only known from its page; keep the holders this account can see.
+        const ids = await inner.listKnowers(targetType, targetId);
+        const out: string[] = [];
+        for (const id of ids) if (await scoped.getEntity(id)) out.push(id);
+        return out;
+      }
       const visible =
         targetType === "update" ? await scoped.getUpdate(targetId) : targetType === "section" ? await scoped.getSection(targetId) : await scoped.getTimelineEntry(targetId);
       return visible ? inner.listKnowers(targetType, targetId) : [];
@@ -164,6 +171,7 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
       const t = await inner.getTimelineEntry(id);
       return t && (await world(t.worldId)) && (!t.campaignId || (await campaign(t.campaignId))) ? t : null;
     },
+    addFactKnowers: async (entityId, factId, holderIds, meta) => ((await scoped.getEntity(entityId)) ? inner.addFactKnowers(entityId, factId, holderIds, meta) : denied(`entity ${entityId}`)),
     addTimelineEntryKnowers: async (id, holderIds, meta) => ((await scoped.getTimelineEntry(id)) ? inner.addTimelineEntryKnowers(id, holderIds, meta) : denied(`timeline entry ${id}`)),
     listTimelineEntries: async (worldId, opts) =>
       (await world(worldId)) ? inner.listTimelineEntries(worldId, { ...opts, campaignId: opts?.campaignId && (await campaign(opts.campaignId)) ? opts.campaignId : null }) : [],

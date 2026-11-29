@@ -11,6 +11,12 @@ import { slugify } from "../slug";
 import type { EntityPage, NewEntity, NewSection, Section } from "../storage/types";
 import { splitSections } from "./sections";
 
+/** Quick facts by field: a value (a slug for page fields), or `{value, secret: true, knows}` for a secret fact. */
+export const FactsFrontMatter = z
+  .record(Kebab, z.union([z.string().min(1), z.object({ value: z.string().min(1), secret: z.literal(true), knows: z.array(Kebab).default([]) })]))
+  .default({});
+export type FactsFrontMatter = z.infer<typeof FactsFrontMatter>;
+
 export const PageFrontMatter = z.object({
   id: Kebab,
   type: EntityType,
@@ -20,6 +26,7 @@ export const PageFrontMatter = z.object({
   /** Only written for a page still waiting for approval. */
   status: z.literal("proposed").optional(),
   locked_sections: z.array(Kebab).default([]),
+  facts: FactsFrontMatter,
 });
 
 const HEADING = /^(.*?)\s*(?:<!--(.*?)-->)?\s*$/;
@@ -82,7 +89,7 @@ export function renderSectionList(summary: string | null, sections: Pick<Section
 }
 
 /** Parse a page into the input for `Storage.createEntity` (minus `worldId`). */
-export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId"> {
+export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId" | "facts"> & { factsFm: FactsFrontMatter } {
   const { data, body } = splitFrontMatter(md, file);
   const fmResult = PageFrontMatter.safeParse(data);
   if (!fmResult.success) {
@@ -90,7 +97,7 @@ export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worl
   }
   const fm = fmResult.data;
   const { summary, sections } = parseSectionList(body, file, fm.locked_sections);
-  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections };
+  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections, factsFm: fm.facts };
 }
 
 /** The inverse of `renderSectionList`. `summary` is "" when there is no `## Summary`. */

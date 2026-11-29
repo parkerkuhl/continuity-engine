@@ -9,8 +9,13 @@ export async function generateMetadata({ params }: { params: Promise<{ campaignI
   return scopeTitle(await campaignScope((await params).campaignId), "Cast");
 }
 
+const CAST_FACTS = ["faction", "stance", "status", "home"];
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 function Row({ r, base }: { r: CastRow; base: string }) {
   const line = r.entity.summary.split("\n")[0]?.trim();
+  // Gap list Phase 3: the facts that help tell people apart at a glance.
+  const facts = r.facts.filter((f) => CAST_FACTS.includes(f.fact.field));
   return (
     <li className="flex flex-col gap-1 border-b border-line-soft px-5 py-3.5 last:border-b-0">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -26,6 +31,22 @@ function Row({ r, base }: { r: CastRow; base: string }) {
         )}
       </div>
       {line && <p className="text-[14px] text-muted">{line}</p>}
+      {facts.length > 0 && (
+        <p className="flex flex-wrap gap-x-3 gap-y-1 text-[13px]" aria-label="Quick facts">
+          {facts.map((f) => (
+            <span key={f.fact.field} className={f.fact.field === "status" && f.text === "dead" ? "font-semibold text-ink" : undefined}>
+              <span className="text-faint">{f.label}: </span>
+              {f.page ? (
+                <Link href={`${base}/e/${f.page.slug}`} className="link">
+                  {f.text}
+                </Link>
+              ) : (
+                cap(f.text)
+              )}
+            </span>
+          ))}
+        </p>
+      )}
       {r.latestStatus && (
         <p className="text-[13.5px]">
           <span className="font-semibold text-faint">{r.latestStatus.type === "death" ? "Died" : "Latest"}: </span>

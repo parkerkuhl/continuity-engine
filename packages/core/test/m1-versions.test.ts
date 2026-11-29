@@ -98,6 +98,16 @@ const WRITES: WriteCase[] = [
     run: (c, t) => c.storage.updateTimelineEntry(t.id, { removed: true }, AI),
   },
   {
+    method: "addFactKnowers",
+    objectType: "entity",
+    prepare: (c) =>
+      c.storage.updateEntity(c.rickard.id, { facts: [{ id: "f-age", field: "age", value: "40", campaignId: null, visibility: "secret" }] }, AI),
+    run: async (c) => {
+      await c.storage.addFactKnowers(c.rickard.id, "f-age", [c.volantis.id], AI);
+      return { id: c.rickard.id };
+    },
+  },
+  {
     method: "addTimelineEntryKnowers",
     objectType: "timeline_entry",
     prepare: (c) => c.storage.createTimelineEntry({ worldId: c.world.id, position: 1, title: "The Compact" }, AI),

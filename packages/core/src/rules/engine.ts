@@ -23,6 +23,7 @@ import {
   UpdateType,
   Visibility,
   type ConflictRef,
+  type Fact,
   type PageStatus,
   type UpdateStatus,
 } from "../enums";
@@ -52,6 +53,7 @@ import type {
   WriteMeta,
 } from "../storage/types";
 import { assembleEntityContext, type EntityContext } from "./precedence";
+import { effectiveFacts, mergeFacts } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { ok, refuse, type Refusal, type Result } from "./result";
 
@@ -234,6 +236,7 @@ export interface SceneLogged {
   secretsLearned: { entity: Entity; section: Section; knowers: Entity[] }[];
   /** Secret timeline entries someone learned this scene, with everyone who now knows each. */
   historyLearned: { entry: TimelineEntry; knowers: Entity[] }[];
+  factsLearned: { entity: Entity; fact: Fact; knowers: Entity[] }[];
   /** A voice audit lands on this scene (every VOICE_AUDIT_SCENES logged scenes in a chapter). */
   voiceAuditDue: boolean;
 }
@@ -243,11 +246,12 @@ export const SecretLearned = z
   .object({
     entity: z.string().min(1).optional(),
     section: Kebab.optional(),
+    fact: Kebab.optional(),
     timeline_entry: z.string().min(1).optional(),
     by: z.array(z.string().min(1)).min(1),
   })
-  .refine((x) => (x.timeline_entry ? !x.entity && !x.section : !!x.entity && !!x.section), {
-    message: "give entity and section for a secret section, or timeline_entry for a secret timeline entry",
+  .refine((x) => (x.timeline_entry ? !x.entity && !x.section && !x.fact : !!x.entity && !!x.section !== !!x.fact), {
+    message: "give entity and section for a secret section, entity and fact for a secret quick fact, or timeline_entry for a secret timeline entry",
   });
 export type SecretLearned = z.input<typeof SecretLearned>;
 
@@ -541,6 +545,8 @@ export class RulesEngine {
      * the player view keeps the old text until log_scene secrets_learned names the PC. Left out, everyone knows.
      */
     knows?: string[];
+    /** Quick facts to set (field → value; null or "" clears it). During play they go to the campaign layer. */
+    facts?: Record<string, string | null>;
   }): Promise<Result<EntityPage>> {
     let campaign: Campaign | null = null;
     let world: World | null = null;
@@ -629,16 +635,31 @@ export class RulesEngine {
       edits.push({ edit, base, overlay, secretFor: knowers && visibility === "secret" ? knowers : null });
     }
 
+    // Quick facts: during play the campaign layer, while building the world the world layer. A fact the PC
+    // doesn't know (knows without the PC) is stored as secret with those knowers.
+    let facts: { facts: Fact[]; set: Fact[] } | null = null;
+    if (input.facts && Object.keys(input.facts).length) {
+      const merged = await mergeFacts(entity, input.facts, campaign?.id ?? null, knowers ? "secret" : "public", (ref) =>
+        this.resolveIn(entity.worldId, campaign?.id ?? null, ref),
+      );
+      if (!merged.ok) return merged;
+      facts = merged.value;
+    }
+
     // In worldbuilding, a changed page goes back through the approval mode.
-    const contentChange = input.summary !== undefined || edits.length > 0;
+    const contentChange = input.summary !== undefined || edits.length > 0 || !!facts;
     const reopen = !campaign && contentChange && entity.status === "confirmed" && pageStatusFor(world!) === "proposed";
     const entityPatch = {
       ...(input.summary !== undefined && { summary: input.summary }),
       ...(input.source !== undefined && input.source !== entity.source && { source: input.source }),
       ...(reopen && { status: "proposed" as const }),
+      ...(facts && { facts: facts.facts }),
     };
     if (Object.keys(entityPatch).length) {
       await this.storage.updateEntity(entity.id, entityPatch, AI(`edit_entity ${where}`));
+    }
+    if (facts && knowers?.length) {
+      for (const f of facts.set) await this.storage.addFactKnowers(entity.id, f.id, knowers.map((e) => e.id), AI(`edit_entity ${where}: who knows`));
     }
     for (const { edit, base, overlay, secretFor } of edits) {
       // A secret companion (knows without the PC) lives in this campaign only, like any fact from play.
@@ -719,6 +740,7 @@ export class RulesEngine {
     }
     const secretPlan: { entity: Entity; section: Section; by: Entity[] }[] = [];
     const historyPlan: { entry: TimelineEntry; by: Entity[] }[] = [];
+    const factPlan: { entity: Entity; fact: Fact; by: Entity[] }[] = [];
     for (const raw of input.secretsLearned ?? []) {
       const p = SecretLearned.safeParse(raw);
       if (!p.success) return refuse("invalid", `Secret learned: ${p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
@@ -739,6 +761,17 @@ export class RulesEngine {
       if (!r.ok) return r;
       const read = await this.requireRead(input.sessionId, r.value);
       if (!read.ok) return read;
+      if (p.data.fact) {
+        const fact = effectiveFacts(r.value, campaign.id).find((f) => f.field === p.data.fact);
+        if (!fact) return refuse("not_found", `${r.value.slug} has no quick fact "${p.data.fact}".`, { ref: r.value.slug });
+        if (fact.visibility !== "secret") {
+          return refuse("invalid", `Quick fact "${fact.field}" of ${r.value.slug} is public, so there is nothing to learn. Only list secret facts in secrets_learned.`);
+        }
+        const by = await this.resolveAll(campaign, p.data.by);
+        if (!by.ok) return by;
+        factPlan.push({ entity: r.value, fact, by: by.value });
+        continue;
+      }
       const page = await this.storage.getPage(r.value.id, { campaignId: campaign.id });
       const section = page?.sections.find((s) => s.key === p.data.section);
       if (!section) {
@@ -817,6 +850,16 @@ export class RulesEngine {
       }
       secretsLearned.push({ entity, section, knowers });
     }
+    const factsLearned: SceneLogged["factsLearned"] = [];
+    for (const { entity, fact, by } of factPlan) {
+      const ids = await this.storage.addFactKnowers(entity.id, fact.id, by.map((e) => e.id), AI(`log_scene: secret quick fact "${fact.field}" of ${entity.name} learned`));
+      const knowers: Entity[] = [];
+      for (const id of ids) {
+        const e = await this.storage.getEntity(id);
+        if (e) knowers.push(e);
+      }
+      factsLearned.push({ entity, fact, knowers });
+    }
     const historyLearned: SceneLogged["historyLearned"] = [];
     for (const { entry, by } of historyPlan) {
       const ids = await this.storage.addTimelineEntryKnowers(entry.id, by.map((e) => e.id), AI(`log_scene: secret timeline entry "${entry.title}" learned`));
@@ -834,7 +877,7 @@ export class RulesEngine {
       await this.storage.setVoiceAnchor({ ...anchor, scenesSinceAudit: count }, AI("log_scene"));
       voiceAuditDue = count % VOICE_AUDIT_SCENES === 0;
     }
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, historyLearned, voiceAuditDue });
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
@@ -1062,6 +1105,8 @@ export class RulesEngine {
     source: Entity["source"];
     summary?: string;
     sections?: { heading: string; body: string; key?: string; visibility?: "public" | "secret" }[];
+    /** Quick facts (field → value), in the page's own layer. */
+    facts?: Record<string, string | null>;
   }, opts: { userAccepted?: boolean; byUser?: boolean } = {}): Promise<Result<EntityPage>> {
     const world = await this.storage.getWorld(input.worldId);
     if (!world) return refuse("not_found", `No world ${input.worldId}. Call list_worlds.`);
@@ -1083,6 +1128,14 @@ export class RulesEngine {
       const long = input.type === "character" && isToPcKey(sec.key ?? slugify(sec.heading)) ? toPcTooLong(sec.body) : null;
       if (long) return refuse("invalid", long);
     }
+    let facts: Fact[] = [];
+    if (input.facts && Object.keys(input.facts).length) {
+      const merged = await mergeFacts({ facts: [], type: input.type, slug: slugify(input.name) }, input.facts, null, "public", (ref) =>
+        this.resolveIn(world.id, input.campaignId ?? null, ref),
+      );
+      if (!merged.ok) return merged;
+      facts = merged.value.facts;
+    }
     try {
       return ok(
         await this.storage.createEntity(
@@ -1095,6 +1148,7 @@ export class RulesEngine {
             source: input.source,
             summary: input.summary ?? "",
             status: opts.userAccepted || opts.byUser ? "confirmed" : pageStatusFor(campaign ?? world),
+            facts,
             sections: (input.sections ?? []).map((s) => {
               // A "To PC" style section on a character becomes the canonical To the PC label.
               const toPc = input.type === "character" && isToPcKey(s.key ?? slugify(s.heading));
@@ -1503,6 +1557,23 @@ export class RulesEngine {
     return ok(await this.storage.updateEntity(entity.id, input.patch, { author: "user", editKind: input.editKind ?? null, reason: input.reason ?? null }));
   }
 
+  /**
+   * The user sets quick facts from the web app: in the campaign layer when a campaign is given, else the world's.
+   * `secret` marks the facts set here as secret (the GM view shows them; the player view once the PC knows).
+   */
+  async userSetFacts(input: { entityId: string; campaignId?: string | null; facts: Record<string, string | null>; secret?: boolean }): Promise<Result<Entity>> {
+    const entity = await this.storage.getEntity(input.entityId);
+    if (!entity) return refuse("not_found", `No entity ${input.entityId}.`);
+    const campaignId = input.campaignId ?? null;
+    if (campaignId) {
+      const c = await this.storage.getCampaign(campaignId);
+      if (!c || c.worldId !== entity.worldId) return refuse("not_found", `No campaign ${campaignId} in this world.`);
+    }
+    const merged = await mergeFacts(entity, input.facts, campaignId, input.secret ? "secret" : "public", (ref) => this.resolveIn(entity.worldId, campaignId, ref));
+    if (!merged.ok) return merged;
+    return ok(await this.storage.updateEntity(entity.id, { facts: merged.value.facts }, { author: "user", reason: "quick facts edited in the web app" }));
+  }
+
   /** Approve a page Claude drafted. It becomes ordinary canon for its layer. */
   async approvePage(entityId: string): Promise<Result<Entity>> {
     const e = await this.storage.getEntity(entityId);
@@ -1604,8 +1675,15 @@ export class RulesEngine {
     const meta: WriteMeta = { author: "user", editKind, reason: `restored version ${v.id}` };
     switch (v.objectType) {
       case "entity": {
+        if ("fact" in state && !("name" in state)) return refuse("invalid", "That version only recorded who learned a fact; there is nothing to restore.");
         const e = state as unknown as Entity;
-        return ok(await this.storage.updateEntity(v.objectId, { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary }, meta));
+        return ok(
+          await this.storage.updateEntity(
+            v.objectId,
+            { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary, ...(Array.isArray(e.facts) && { facts: e.facts }) },
+            meta,
+          ),
+        );
       }
       case "section": {
         const s = state as unknown as Section;

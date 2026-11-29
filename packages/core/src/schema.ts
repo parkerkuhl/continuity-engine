@@ -27,6 +27,7 @@ import {
   Visibility,
   type CampaignSettings,
   type ConflictRef,
+  type Fact,
   type SeverityPolicy,
 } from "./enums";
 
@@ -99,6 +100,8 @@ export const entities = sqliteTable(
     source: text("source", { enum: values(Source) }).notNull(),
     summary: text("summary").notNull().default(""),
     status: text("status", { enum: values(PageStatus) }).notNull().default("confirmed"),
+    /** Quick facts (SPEC "Quick facts"), world and campaign layers together. */
+    facts: json<Fact[]>("facts").notNull().default(sql`'[]'`),
   },
   (t) => [uniqueIndex("entities_world_slug").on(t.worldId, t.slug), index("entities_campaign").on(t.campaignId)],
 );

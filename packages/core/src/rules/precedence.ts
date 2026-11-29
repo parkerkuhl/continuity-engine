@@ -8,6 +8,7 @@
  * A lower source never hides a higher one, and proposed or unverified material is always labeled.
  */
 import type { Campaign, Entity, Ruling, Section, Storage, Update } from "../storage/types";
+import { describeFacts, type FactView } from "./facts";
 
 export type Rank = 1 | 2 | 3 | 4 | 5;
 
@@ -32,6 +33,8 @@ export interface EntityContext {
   knows: Update[];
   /** Ids of updates in `items` or `knows` that the PC doesn't know (empty when there is no PC). */
   secretUpdateIds: Set<string>;
+  /** Quick facts that apply in this campaign; `secret` ones go in the GM ONLY block. */
+  facts: FactView[];
 }
 
 export function labelFor(rank: Rank, extra?: string): string | null {
@@ -114,7 +117,8 @@ export async function assembleEntityContext(
     knows.push(u);
     if (pcId && !knowers.includes(pcId)) secretUpdateIds.add(u.id);
   }
-  return { entity, items, knows, secretUpdateIds };
+  const facts = await describeFacts(storage, entity, campaign.id, pcId);
+  return { entity, items, knows, secretUpdateIds, facts };
 }
 
 /** Rulings rank 1 and are always listed first. */

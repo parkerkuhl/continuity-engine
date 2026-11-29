@@ -18,6 +18,7 @@ import {
   PcSheetData,
   SeverityPolicy,
   PageStatus,
+  Facts,
   Source,
   Visibility,
   type ObjectType,
@@ -74,6 +75,17 @@ const fold = (t: string) => t.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCa
 
 const RESERVED_SECTION_KEYS = new Set(["summary"]);
 const Aliases = z.array(z.string().trim().min(1));
+/** Quick facts: valid shape, and one fact per field and layer. */
+function checkFacts(facts: unknown): z.infer<typeof Facts> {
+  const list = check(Facts, facts, "facts");
+  const seen = new Set<string>();
+  for (const f of list) {
+    const k = `${f.campaignId ?? ""}:${f.field}`;
+    if (seen.has(k)) throw new StorageError("invalid", `fact "${f.field}" appears twice in one layer`);
+    seen.add(k);
+  }
+  return list;
+}
 
 function check<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
   const r = schema.safeParse(value);
@@ -380,7 +392,7 @@ export class PgStorage implements Storage {
     return filter.entityId ? rows.filter((u) => u.entityIds.includes(filter.entityId!)) : rows;
   }
 
-  async listKnowers(targetType: "update" | "section" | "timeline_entry", targetId: string): Promise<string[]> {
+  async listKnowers(targetType: "update" | "section" | "timeline_entry" | "fact", targetId: string): Promise<string[]> {
     const rows = await this.db
       .select({ id: s.knowledge.holderEntityId })
       .from(s.knowledge)
@@ -532,6 +544,26 @@ export class PgStorage implements Storage {
       }
       const after = [...before, ...fresh];
       return { result: after, objectId: entryId, before: { ...entry, knows: before }, after: { ...entry, knows: after } };
+    });
+  }
+
+  async addFactKnowers(entityId: string, factId: string, holderIds: string[], meta: WriteMeta): Promise<string[]> {
+    return this.write("entity", meta, async (tx) => {
+      const entity = await this.requireEntity(tx, entityId);
+      if (!entity.facts.some((f) => f.id === factId)) throw new StorageError("not_found", `fact ${factId} not found on ${entity.slug}`);
+      for (const eid of holderIds) await this.requireEntity(tx, eid);
+      const before = (
+        await tx
+          .select({ id: s.knowledge.holderEntityId })
+          .from(s.knowledge)
+          .where(and(eq(s.knowledge.targetType, "fact"), eq(s.knowledge.targetId, factId)))
+      ).map((r) => r.id);
+      const fresh = [...new Set(holderIds)].filter((id) => !before.includes(id));
+      if (fresh.length) {
+        await tx.insert(s.knowledge).values(fresh.map((holderEntityId) => ({ holderEntityId, targetType: "fact" as const, targetId: factId })));
+      }
+      const after = [...before, ...fresh];
+      return { result: after, objectId: entityId, before: { fact: factId, knows: before }, after: { fact: factId, knows: after } };
     });
   }
 
@@ -734,6 +766,7 @@ export class PgStorage implements Storage {
       source: check(Source, input.source, "source"),
       summary: (input.summary ?? "").replace(/\s+$/, ""),
       status: check(PageStatus, input.status ?? "confirmed", "status"),
+      facts: checkFacts(input.facts ?? []),
     };
     if (!entity.name) throw new StorageError("invalid", "name is required");
     const sectionRows = (input.sections ?? []).map((sec, i) => this.newSectionRow(entity.id, entity.campaignId, sec, i));
@@ -765,6 +798,7 @@ export class PgStorage implements Storage {
       check(PageStatus, after.status, "status");
       after.aliases = check(Aliases, after.aliases, "aliases");
       after.summary = after.summary.replace(/\s+$/, "");
+      after.facts = checkFacts(after.facts ?? []);
       if (after.slug !== before.slug) {
         check(Kebab, after.slug, "slug");
         if (await tx.select().from(s.entities).where(and(eq(s.entities.worldId, before.worldId), eq(s.entities.slug, after.slug))).limit(1).then(first)) {

@@ -12,6 +12,7 @@ import { ApprovalMode, Depth, type EntityType } from "../enums";
 import { slugify } from "../slug";
 import type { Entity, EntityPage, NewEntity, Storage, World, WriteMeta } from "../storage/types";
 import { PageFormatError, parseEntityPage, renderEntityPage, renderFrontMatter, splitFrontMatter } from "./entity-page";
+import { applyFacts, checkFacts, exportFacts } from "./facts-file";
 import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 
 export type Files = Map<string, string>;
@@ -91,9 +92,11 @@ export async function exportWorld(storage: Storage, worldId: string): Promise<Fi
   const entities = await storage.listEntities(worldId);
   const files: Files = new Map();
   files.set(`${root}/${LOAD_GUIDE}`, renderLoadGuide(world, entities));
+  const slugOf = new Map(entities.map((e) => [e.id, e.slug]));
   for (const e of entities) {
     const page = (await storage.getPage(e.id)) as EntityPage;
-    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page));
+    const facts = await exportFacts(storage, e, (f) => f.campaignId === null, slugOf);
+    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page, facts ? { extra: { facts } } : {}));
   }
   const timeline = await exportTimelineFile(storage, worldId, null, new Map(entities.map((e) => [e.id, e.slug])));
   if (timeline) files.set(`${root}/${TIMELINE_FILE}`, timeline);
@@ -103,7 +106,7 @@ export async function exportWorld(storage: Storage, worldId: string): Promise<Fi
 export interface WorldImportPlan {
   root: string;
   world: z.infer<typeof WorldFrontMatter>;
-  pages: { path: string; page: Omit<NewEntity, "worldId"> }[];
+  pages: { path: string; page: ReturnType<typeof parseEntityPage> }[];
   timeline: TimelinePlan;
 }
 
@@ -128,6 +131,7 @@ export function planWorldImport(files: Files): WorldImportPlan {
     if (prior) throw new PageFormatError(path, `id "${page.slug}" is also used by ${prior}`);
     seen.set(page.slug!, path);
   }
+  for (const { path, page } of pages) checkFacts(page.factsFm, page.type, new Set(seen.keys()), path);
   const timeline = files.has(timelinePath) ? parseTimelineFile(files.get(timelinePath)!, timelinePath) : EMPTY_TIMELINE;
   checkTimelinePages(timeline, new Set(seen.keys()), timelinePath);
   return { root, world: fmResult.data, pages, timeline };
@@ -142,9 +146,12 @@ export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, 
   );
   const idOf = new Map<string, string>();
   for (const { page } of plan.pages) {
-    const e = await storage.createEntity({ ...page, worldId: world.id }, opts.meta);
+    const { factsFm: _facts, ...input } = page;
+    const e = await storage.createEntity({ ...input, worldId: world.id }, opts.meta);
     idOf.set(e.slug, e.id);
   }
+  // Facts name other pages, so they go in once every page exists.
+  for (const { page } of plan.pages) await applyFacts(storage, idOf.get(page.slug!)!, page.factsFm, null, idOf, opts.meta);
   await applyTimeline(storage, plan.timeline, { worldId: world.id, campaignId: null }, idOf, opts.meta);
   return world;
 }

@@ -24,7 +24,7 @@ export const Severity = z.enum(["minor", "major"]);
 export const UpdateStatus = z.enum(["proposed", "confirmed", "rejected", "retconned", "superseded"]);
 export const Author = z.enum(["ai", "user"]);
 export const EditKind = z.enum(["retcon", "forward"]);
-export const KnowledgeTarget = z.enum(["update", "section", "timeline_entry"]);
+export const KnowledgeTarget = z.enum(["update", "section", "timeline_entry", "fact"]);
 export const RulingOrigin = z.enum(["in_play", "user_edit"]);
 export const ThreadState = z.enum(["open", "resolved"]);
 export const GmNoteKind = z.enum(["design", "clock", "twist", "ending", "setup", "motif"]);
@@ -108,3 +108,50 @@ export type Severity = z.infer<typeof Severity>;
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
 export type PageStatus = z.infer<typeof PageStatus>;
 export type RulingOrigin = z.infer<typeof RulingOrigin>;
+
+/**
+ * Quick facts (SPEC "Quick facts"): a few structured fields per page type. `page` fields store a page id;
+ * `choice` fields one of their choices; `text` fields a short line.
+ */
+export interface FactField {
+  key: string;
+  label: string;
+  kind: "text" | "page" | "choice";
+  choices?: readonly string[];
+}
+export const FACT_FIELDS: Record<EntityType, readonly FactField[]> = {
+  character: [
+    { key: "age", label: "Age", kind: "text" },
+    { key: "home", label: "Home", kind: "page" },
+    { key: "faction", label: "Faction", kind: "page" },
+    { key: "status", label: "Status", kind: "choice", choices: ["alive", "dead", "missing", "unknown"] },
+    { key: "stance", label: "Stance to the PC", kind: "choice", choices: ["ally", "rival", "neutral"] },
+  ],
+  place: [
+    { key: "region", label: "Region", kind: "page" },
+    { key: "ruler", label: "Ruler", kind: "page" },
+    { key: "population", label: "Population", kind: "text" },
+  ],
+  faction: [
+    { key: "leader", label: "Leader", kind: "page" },
+    { key: "base", label: "Base", kind: "page" },
+  ],
+  item: [{ key: "holder", label: "Holder", kind: "page" }],
+  event: [
+    { key: "when", label: "When", kind: "text" },
+    { key: "where", label: "Where", kind: "page" },
+  ],
+  concept: [],
+  rule: [],
+};
+
+/** One stored quick fact. A campaign's fact overrides the world's fact with the same field for that campaign. */
+export const Fact = z.object({
+  id: z.string().min(1),
+  field: Kebab,
+  value: z.string().min(1).max(200),
+  campaignId: z.string().nullable(),
+  visibility: Visibility,
+});
+export type Fact = z.infer<typeof Fact>;
+export const Facts = z.array(Fact);
