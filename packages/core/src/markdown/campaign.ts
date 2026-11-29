@@ -45,9 +45,11 @@ import type { ConflictRef } from "../enums";
 import type { Campaign, NewSection, Section, Storage, World, WriteMeta } from "../storage/types";
 import { FactsFrontMatter, PageFormatError, parseEntityPage, parseSectionList, renderEntityPage, renderFrontMatter, renderSectionList, splitFrontMatter } from "./entity-page";
 import { applyFacts, checkFacts, exportFacts } from "./facts-file";
+import type { FileStore } from "../files";
+import { applyPageImage, collectImage, imageFm, type ImageFiles, type ImageImport } from "./images-file";
 import { check, escapeBody, heading, sections, splitOptionalFrontMatter } from "./multi";
 import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, secretPositions, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
-import { applyWorldImport, entityPath, exportWorld, LOAD_GUIDE, planWorldImport, type Files } from "./world";
+import { applyWorldImport, entityPath, exportWorld, exportWorldImages, LOAD_GUIDE, planWorldImport, type Files } from "./world";
 
 export const CAMPAIGN_FILE = "campaign.md";
 
@@ -124,6 +126,18 @@ const GmFrontMatter = z.object({ kind: GmNoteKind, key: z.string().min(1), data:
 // ---------------- export ----------------
 
 /** Export a campaign, with its world unless `includeWorld` is false. */
+/** The image files a campaign export names: its world's (unless left out), then its own pages' under the campaign folder. */
+export async function exportCampaignImages(storage: Storage, store: FileStore, campaignId: string, opts: { includeWorld?: boolean } = {}): Promise<ImageFiles> {
+  const campaign = await storage.getCampaign(campaignId);
+  if (!campaign) throw new Error(`campaign ${campaignId} not found`);
+  const out: ImageFiles = opts.includeWorld === false ? new Map() : await exportWorldImages(storage, store, campaign.worldId);
+  const root = `campaigns/${slugify(campaign.name) || "campaign"}`;
+  for (const e of await storage.listEntities(campaign.worldId, { campaignId })) {
+    if (e.campaignId === campaignId) await collectImage(store, e.image, root, e.slug, out);
+  }
+  return out;
+}
+
 export async function exportCampaign(storage: Storage, campaignId: string, opts: { includeWorld?: boolean } = {}): Promise<Files> {
   const campaign = await storage.getCampaign(campaignId);
   if (!campaign) throw new Error(`campaign ${campaignId} not found`);
@@ -153,7 +167,8 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     const knows = await knowsOf(own);
     if (e.campaignId === campaignId) {
       const facts = await exportFacts(storage, e, (f) => f.campaignId === null || f.campaignId === campaignId, slugOf);
-      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: { ...(Object.keys(knows).length ? { knows } : {}), ...(facts && { facts }) } }));
+      const image = imageFm(e.image, e.slug);
+      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: { ...(Object.keys(knows).length ? { knows } : {}), ...(facts && { facts }), ...(image && { image }) } }));
       continue;
     }
     const worldKnows = await knowsOf((await storage.getPage(e.id))!.sections);
@@ -473,7 +488,7 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
 export async function importCampaign(
   storage: Storage,
   files: Files,
-  opts: { ownerId: string; meta: WriteMeta; worldId?: string },
+  opts: { ownerId: string; meta: WriteMeta; worldId?: string; images?: ImageImport },
 ): Promise<{ world: World; campaign: Campaign }> {
   const plan = planCampaign(files);
   const worldFiles: Files = new Map([...files].filter(([p]) => !p.startsWith(plan.root)));
@@ -505,7 +520,7 @@ export async function importCampaign(
 
   // ---- writes ----
   const meta = opts.meta;
-  const world = existing ?? (await applyWorldImport(storage, worldPlan!, { ownerId: opts.ownerId, meta }));
+  const world = existing ?? (await applyWorldImport(storage, worldPlan!, { ownerId: opts.ownerId, meta, ...(opts.images && { images: opts.images }) }));
   const cfm = plan.campaign;
   let campaign = await storage.createCampaign(
     {
@@ -527,9 +542,10 @@ export async function importCampaign(
   const idOf = new Map<string, string>();
   for (const e of await storage.listEntities(world.id)) idOf.set(e.slug, e.id);
   for (const { page } of plan.pages) {
-    const { factsFm: _facts, ...input } = page;
+    const { factsFm: _facts, imageFm: image, ...input } = page;
     const created = await storage.createEntity({ ...input, worldId: world.id, campaignId: cid }, meta);
     idOf.set(created.slug, created.id);
+    await applyPageImage(storage, opts.images, plan.root, created.id, image, opts.ownerId, meta);
   }
   const ids = (slugs: string[]) => slugs.map((s) => idOf.get(s)!);
 

@@ -8,6 +8,7 @@
  */
 import type {
   Fact,
+  ImageRef,
   ApprovalMode,
   Author,
   CampaignSettings,
@@ -53,6 +54,8 @@ export interface World {
   defaultApprovalMode: ApprovalMode;
   /** The in-story moment the world's pages describe; campaigns start from it. */
   asOfStoryTime: string | null;
+  /** Cover image (SPEC "Images"), set from the web app only. */
+  cover: ImageRef | null;
 }
 
 export interface Campaign {
@@ -95,6 +98,8 @@ export interface Entity {
   status: PageStatus;
   /** Quick facts, world and campaign layers together (SPEC "Quick facts"). */
   facts: Fact[];
+  /** Portrait or picture (SPEC "Images"), set from the web app only. */
+  image: ImageRef | null;
 }
 
 /** An entity with its sections (world sections, plus the campaign's own when asked for a campaign). */
@@ -155,9 +160,9 @@ export interface NewEntity {
   facts?: Fact[];
 }
 
-export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts">>;
+export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts" | "image">>;
 export type SectionPatch = Partial<Pick<Section, "heading" | "bodyMd" | "visibility" | "order" | "lockedByUser">>;
-export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime">>;
+export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime" | "cover">>;
 
 export type CampaignPatch = Partial<
   Pick<Campaign, "name" | "settings" | "approvalMode" | "severityPolicy" | "asOfStoryTime" | "currentChapter" | "spoilersOn">

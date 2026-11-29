@@ -3,13 +3,15 @@
  * Server actions. Each one calls RulesEngine (or WebViews) in packages/core and nothing else,
  * so every rule applies to the web app exactly as it does to Claude.
  */
-import { isCampaignExport } from "@continuity/core";
+import { isCampaignExport, type StoredFile } from "@continuity/core";
 import { unzipSync, strFromU8 } from "fflate";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { app, campaignScope, keptCookie, reviewedCookie, WORLD_SPOILERS_COOKIE } from "@/lib/server";
+import { app, campaignScope, isRemote, keptCookie, reviewedCookie, WORLD_SPOILERS_COOKIE } from "@/lib/server";
 import type { ActionState } from "@/components/action-form";
+import { prepareUpload } from "@/lib/files";
+import { currentAccount } from "@/lib/auth";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -29,6 +31,8 @@ const done = (f: FormData, message = "Saved."): ActionState => {
   return { ok: message, at: Date.now() };
 };
 const fail = (message: string): ActionState => ({ error: message, at: Date.now() });
+/** The signed-in account's id (hosted), or null for a local install. */
+const accountId = async () => (isRemote() ? ((await currentAccount())?.id ?? null) : null);
 
 // ---------------- spoilers ----------------
 
@@ -73,13 +77,15 @@ export async function importWorld(_: ActionState, f: FormData): Promise<ActionSt
     return fail("That file isn't a readable .zip.");
   }
   const files = new Map(Object.entries(entries).filter(([p]) => p.endsWith(".md")).map(([p, b]) => [p, strFromU8(b)]));
+  // Image files the pages name (SPEC "Images"), from each export's images/ folder.
+  const images = new Map(Object.entries(entries).filter(([p]) => /(^|\/)images\/[^/]+\.(png|jpe?g|webp)$/i.test(p)));
   const { engine } = await app();
   if (isCampaignExport(files)) {
-    const c = await engine.importCampaign(files);
+    const c = await engine.importCampaign(files, { images });
     if (!c.ok) return fail(`Nothing was imported: ${c.refusal.message}`);
     redirect(`/c/${c.value.campaign.id}`);
   }
-  const r = await engine.importWorld(files);
+  const r = await engine.importWorld(files, images);
   if (!r.ok) return fail(`Nothing was imported: ${r.refusal.message}`);
   redirect(`/w/${r.value.id}`);
 }
@@ -175,6 +181,32 @@ export async function setFacts(_: ActionState, f: FormData): Promise<ActionState
   }
   if (!changed) return fail("Nothing changed.");
   return done(f, changed === 1 ? "Quick fact saved." : "Quick facts saved.");
+}
+
+/**
+ * A page's image or a world's cover (SPEC "Images"): `intent` upload (a file, resized here), alt (alt text only)
+ * or remove. The form names `entityId` or `worldId`.
+ */
+export async function setImage(_: ActionState, f: FormData): Promise<ActionState> {
+  const engine = (await app()).engine;
+  const target = str(f, "entityId") ? { entityId: req(f, "entityId") } : { worldId: req(f, "worldId") };
+  const intent = str(f, "intent") ?? "upload";
+  const alt = str(f, "alt");
+  let file: StoredFile | null | undefined;
+  if (intent === "remove") file = null;
+  else if (intent === "upload") {
+    const raw = f.get("file");
+    if (!(raw instanceof File) || raw.size === 0) {
+      if (alt === undefined) return fail("Choose an image file.");
+    } else {
+      const prepared = await prepareUpload(raw);
+      if (typeof prepared === "string") return fail(prepared);
+      file = prepared;
+    }
+  }
+  const r = await engine.userSetImage({ ...target, ...(file !== undefined && { file }), ...(alt !== undefined && { alt }), uploadedBy: await accountId() });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, file === null ? "Image removed." : file ? "Image saved." : "Alt text saved.");
 }
 
 /** Upgrade an unverified page once the user has checked it (SPEC Phase 0, path C). */

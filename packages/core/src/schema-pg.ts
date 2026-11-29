@@ -28,6 +28,7 @@ import {
   type CampaignSettings,
   type ConflictRef,
   type Fact,
+  type ImageRef,
   type SeverityPolicy,
 } from "./enums";
 
@@ -65,6 +66,8 @@ export const worlds = pgTable("worlds", {
   depth: text("depth", { enum: values(Depth) }).notNull(),
   defaultApprovalMode: text("default_approval_mode", { enum: values(ApprovalMode) }).notNull(),
   asOfStoryTime: text("as_of_story_time"),
+  /** Cover image (SPEC "Images"). */
+  cover: json<ImageRef>("cover"),
 });
 
 export const campaigns = pgTable("campaigns", {
@@ -102,6 +105,8 @@ export const entities = pgTable(
     status: text("status", { enum: values(PageStatus) }).notNull().default("confirmed"),
     /** Quick facts (SPEC "Quick facts"), world and campaign layers together. */
     facts: json<Fact[]>("facts").notNull().default(sql`'[]'::jsonb`),
+    /** Portrait or picture (SPEC "Images"). */
+    image: json<ImageRef>("image"),
   },
   (t) => [uniqueIndex("entities_world_slug").on(t.worldId, t.slug), index("entities_campaign").on(t.campaignId)],
 );

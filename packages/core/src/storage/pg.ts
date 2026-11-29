@@ -19,6 +19,7 @@ import {
   SeverityPolicy,
   PageStatus,
   Facts,
+  ImageRef,
   Source,
   Visibility,
   type ObjectType,
@@ -211,6 +212,7 @@ export class PgStorage implements Storage {
       depth: check(Depth, input.depth, "depth"),
       defaultApprovalMode: check(ApprovalMode, input.defaultApprovalMode, "approval mode"),
       asOfStoryTime: input.asOfStoryTime?.trim() || null,
+      cover: null,
     };
     return this.write("world", meta, async (tx) => {
       await tx.insert(s.worlds).values(world);
@@ -227,6 +229,7 @@ export class PgStorage implements Storage {
       const after: World = { ...before, ...patch };
       check(Depth, after.depth, "depth");
       check(ApprovalMode, after.defaultApprovalMode, "approval mode");
+      after.cover = after.cover ? check(ImageRef, after.cover, "cover") : null;
       await tx.update(s.worlds).set(patch).where(eq(s.worlds.id, id));
       return { result: after, objectId: id, before, after };
     });
@@ -767,6 +770,7 @@ export class PgStorage implements Storage {
       summary: (input.summary ?? "").replace(/\s+$/, ""),
       status: check(PageStatus, input.status ?? "confirmed", "status"),
       facts: checkFacts(input.facts ?? []),
+      image: null,
     };
     if (!entity.name) throw new StorageError("invalid", "name is required");
     const sectionRows = (input.sections ?? []).map((sec, i) => this.newSectionRow(entity.id, entity.campaignId, sec, i));
@@ -799,6 +803,7 @@ export class PgStorage implements Storage {
       after.aliases = check(Aliases, after.aliases, "aliases");
       after.summary = after.summary.replace(/\s+$/, "");
       after.facts = checkFacts(after.facts ?? []);
+      after.image = after.image ? check(ImageRef, after.image, "image") : null;
       if (after.slug !== before.slug) {
         check(Kebab, after.slug, "slug");
         if (await tx.select().from(s.entities).where(and(eq(s.entities.worldId, before.worldId), eq(s.entities.slug, after.slug))).limit(1).then(first)) {

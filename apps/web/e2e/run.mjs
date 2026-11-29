@@ -406,6 +406,39 @@ try {
     expect(row.includes("Faction: Golden Company") && row.includes("Stance to the PC: Ally"), `the Cast page doesn't show the facts: ${row}`);
   });
 
+  await check("Gap list Phase 4: an image uploaded on a page shows there, the GM reads only that it has one, and the world gets a cover", async () => {
+    const sharp = require("sharp");
+    const portrait = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: { r: 140, g: 90, b: 60 } } }).jpeg().toBuffer();
+    await page.goto(`${C}/e/rickard-snow`);
+    const card = page.getByRole("region", { name: "Image", exact: true });
+    await card.getByText("Add an image").click();
+    await card.locator('input[type="file"]').setInputFiles({ name: "rickard.jpg", mimeType: "image/jpeg", buffer: portrait });
+    await card.getByLabel("Alt text").fill("Rickard in his scale armour");
+    await card.getByRole("button", { name: "Add image" }).click();
+    const img = page.getByRole("img", { name: "Rickard in his scale armour" });
+    await img.waitFor();
+    const size = await img.evaluate(async (el) => {
+      await el.decode();
+      return [el.naturalWidth, el.naturalHeight];
+    });
+    expect(size[0] === 1600 && size[1] < 1100, `the image wasn't scaled down to 1600 px: ${size}`);
+    await shot("19-page-image");
+    const c = await claude();
+    await c.call("open_campaign", { campaign_id: campaignId });
+    const read = await c.call("read_entity", { campaign_id: campaignId, entity: "Rickard Snow" });
+    await c.close();
+    expect(read.text.includes("Has an image") && !read.text.includes("img/"), `read_entity should only say there is an image:\n${read.text.slice(0, 300)}`);
+    await page.goto(`${BASE}/w/${worldId}`);
+    const cover = page.getByRole("region", { name: "Cover image" });
+    await cover.getByText("Add a cover image").click();
+    await cover.locator('input[type="file"]').setInputFiles({ name: "map.png", mimeType: "image/png", buffer: await sharp({ create: { width: 800, height: 300, channels: 3, background: "#335" } }).png().toBuffer() });
+    await cover.getByRole("button", { name: /Add cover image/ }).click();
+    await cover.locator("img").waitFor();
+    const zip = await page.request.get(`${BASE}/w/${worldId}/export`);
+    const names = Object.keys(require("fflate").unzipSync(new Uint8Array(await zip.body())));
+    expect(names.some((n) => n.endsWith("images/rickard-snow.webp")) && names.some((n) => n.endsWith("images/_cover.webp")), `the export is missing image files: ${names.filter((n) => n.includes("images/"))}`);
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -425,4 +458,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 11 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 12 ? 0 : 1);

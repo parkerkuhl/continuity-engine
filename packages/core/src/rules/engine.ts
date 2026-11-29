@@ -5,6 +5,7 @@
  * Each rule is checked before anything is written, so a refused call changes nothing in storage.
  * AI calls carry a session id (opened by `openCampaign`); user calls come from the web app.
  */
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   ApprovalMode,
@@ -24,13 +25,19 @@ import {
   Visibility,
   type ConflictRef,
   type Fact,
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  type ImageRef,
+  type ImageType,
   type PageStatus,
   type UpdateStatus,
 } from "../enums";
 import { hasLevel2Heading } from "../markdown/sections";
-import { exportWorld, importWorld, type Files } from "../markdown/world";
-import { exportCampaign, importCampaign } from "../markdown/campaign";
+import { exportWorld, exportWorldImages, importWorld, type Files } from "../markdown/world";
+import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
+import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
+import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
 import type {
   Chapter,
   GmNote,
@@ -152,6 +159,8 @@ export interface EngineOptions {
   /** The signed-in account (remote server). Its worlds are created with this owner. Without it, the install's single owner is used. */
   ownerId?: string;
   imports?: ImportStore;
+  /** Where image files live (SPEC "Images"). Defaults to memory. */
+  files?: FileStore;
 }
 
 export interface ImportReport {
@@ -310,6 +319,7 @@ export class RulesEngine {
   ) {
     this.ownerId = opts.ownerId ?? null;
     this.imports = opts.imports ?? memoryImportStore();
+    this.files = opts.files ?? new MemoryFileStore();
   }
 
   // ================= sessions =================
@@ -1173,6 +1183,8 @@ export class RulesEngine {
   }
 
   private readonly imports: ImportStore;
+  /** Image files (SPEC "Images"). */
+  readonly files: FileStore;
 
   /**
    * Checks Claude's split of a file against the wiki. Writes nothing until confirm_import.
@@ -1274,10 +1286,25 @@ export class RulesEngine {
     return ok(await exportWorld(this.storage, worldId));
   }
 
-  /** Import a world from its Markdown export, as the user. */
-  async importWorld(files: Files): Promise<Result<World>> {
+  /** The image files that go with an export (SPEC "Images"): a world's, or a campaign's with its world. */
+  async exportImages(target: { worldId: string } | { campaignId: string }): Promise<Result<ImageFiles>> {
     try {
-      return ok(await importWorld(this.storage, files, { ownerId: await this.owner(), meta: { author: "user", reason: "imported from Markdown" } }));
+      return ok("worldId" in target ? await exportWorldImages(this.storage, this.files, target.worldId) : await exportCampaignImages(this.storage, this.files, target.campaignId));
+    } catch (e) {
+      return refuse("not_found", (e as Error).message);
+    }
+  }
+
+  /** Import a world from its Markdown export, as the user. `images`: the image files from the same bundle. */
+  async importWorld(files: Files, images?: ImageFiles): Promise<Result<World>> {
+    try {
+      return ok(
+        await importWorld(this.storage, files, {
+          ownerId: await this.owner(),
+          meta: { author: "user", reason: "imported from Markdown" },
+          ...(images && { images: { files: images, store: this.files } }),
+        }),
+      );
     } catch (e) {
       return refuse("invalid", (e as Error).message);
     }
@@ -1293,7 +1320,7 @@ export class RulesEngine {
    * Import a campaign from its Markdown export, as the user: into the existing world `worldId`, or
    * (without it) together with the world folder in the export, as a new world.
    */
-  async importCampaign(files: Files, opts: { worldId?: string } = {}): Promise<Result<{ world: World; campaign: Campaign }>> {
+  async importCampaign(files: Files, opts: { worldId?: string; images?: ImageFiles } = {}): Promise<Result<{ world: World; campaign: Campaign }>> {
     if (opts.worldId && !(await this.storage.getWorld(opts.worldId))) return refuse("not_found", `No world ${opts.worldId}.`);
     try {
       return ok(
@@ -1301,6 +1328,7 @@ export class RulesEngine {
           ownerId: await this.owner(),
           meta: { author: "user", reason: "imported from Markdown" },
           ...(opts.worldId && { worldId: opts.worldId }),
+          ...(opts.images && { images: { files: opts.images, store: this.files } }),
         }),
       );
     } catch (e) {
@@ -1574,6 +1602,57 @@ export class RulesEngine {
     return ok(await this.storage.updateEntity(entity.id, { facts: merged.value.facts }, { author: "user", reason: "quick facts edited in the web app" }));
   }
 
+  // ================= images (SPEC "Images") =================
+
+  /**
+   * Add, replace or remove a page's image or a world's cover (web app only). `file` is already resized by the
+   * web app; PNG, JPEG or WebP, 2 MB at most. With no file and an image in place, `alt` alone changes its alt
+   * text. `file: null` removes the image. The file goes to the file store first, then one entity or world write.
+   */
+  async userSetImage(input: {
+    entityId?: string;
+    worldId?: string;
+    file?: StoredFile | null;
+    alt?: string;
+    uploadedBy?: string | null;
+  }): Promise<Result<ImageRef | null>> {
+    const entity = input.entityId ? await this.storage.getEntity(input.entityId) : null;
+    if (input.entityId && !entity) return refuse("not_found", `No entity ${input.entityId}.`);
+    const world = await this.storage.getWorld(entity?.worldId ?? input.worldId ?? "");
+    if (!world) return refuse("not_found", `No world ${input.worldId ?? ""}.`);
+    const current = entity ? entity.image : world.cover;
+    const alt = (input.alt ?? current?.alt ?? "").trim();
+    if (alt.length > 300) return refuse("invalid", "Alt text is 300 characters at most.");
+    let next: ImageRef | null;
+    if (input.file === null) {
+      if (!current) return refuse("invalid", "There is no image to remove.");
+      next = null;
+    } else if (input.file) {
+      const ext = IMAGE_TYPES[input.file.contentType as ImageType];
+      if (!ext) return refuse("invalid", "Images must be PNG, JPEG or WebP.");
+      if (!input.file.bytes.length) return refuse("invalid", "That file is empty.");
+      if (input.file.bytes.length > MAX_IMAGE_BYTES) return refuse("invalid", "Images are 2 MB at most.");
+      const key = `${world.ownerId}/${randomUUID()}.${ext}`;
+      await this.files.put(key, input.file);
+      next = { key, alt, uploadedBy: input.uploadedBy ?? null };
+    } else {
+      if (!current) return refuse("invalid", "Upload an image first.");
+      if (alt === current.alt) return refuse("invalid", "Nothing changed.");
+      next = { ...current, alt };
+    }
+    const what = next ? (input.file ? (current ? "image replaced" : "image added") : "image alt text changed") : "image removed";
+    const meta: WriteMeta = { author: "user", reason: `${what} in the web app` };
+    if (entity) await this.storage.updateEntity(entity.id, { image: next }, meta);
+    else await this.storage.updateWorld(world.id, { cover: next }, meta);
+    return ok(next);
+  }
+
+  /** An image file by its key (the web app serves it; the file store's own access rules apply). */
+  async readImage(key: string): Promise<StoredFile | null> {
+    if (!safeKey(key)) return null;
+    return this.files.get(key);
+  }
+
   /** Approve a page Claude drafted. It becomes ordinary canon for its layer. */
   async approvePage(entityId: string): Promise<Result<Entity>> {
     const e = await this.storage.getEntity(entityId);
@@ -1680,7 +1759,7 @@ export class RulesEngine {
         return ok(
           await this.storage.updateEntity(
             v.objectId,
-            { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary, ...(Array.isArray(e.facts) && { facts: e.facts }) },
+            { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary, ...(Array.isArray(e.facts) && { facts: e.facts }), ...("image" in e && { image: e.image ?? null }) },
             meta,
           ),
         );

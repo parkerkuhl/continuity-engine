@@ -13,6 +13,8 @@ import { slugify } from "../slug";
 import type { Entity, EntityPage, NewEntity, Storage, World, WriteMeta } from "../storage/types";
 import { PageFormatError, parseEntityPage, renderEntityPage, renderFrontMatter, splitFrontMatter } from "./entity-page";
 import { applyFacts, checkFacts, exportFacts } from "./facts-file";
+import type { FileStore } from "../files";
+import { applyPageImage, collectImage, COVER_NAME, ImageFrontMatter, imageFm, storeImage, type ImageFiles, type ImageImport } from "./images-file";
 import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 
 export type Files = Map<string, string>;
@@ -47,6 +49,7 @@ const WorldFrontMatter = z.object({
   depth: Depth,
   default_approval_mode: ApprovalMode,
   as_of: z.string().optional(),
+  cover: ImageFrontMatter.optional(),
 });
 
 export function entityPath(e: Pick<Entity, "type" | "slug">): string {
@@ -62,6 +65,7 @@ export function renderLoadGuide(world: World, pages: Entity[]): string {
     depth: world.depth,
     default_approval_mode: world.defaultApprovalMode,
     ...(world.asOfStoryTime ? { as_of: world.asOfStoryTime } : {}),
+    ...(world.cover ? { cover: imageFm(world.cover, COVER_NAME) } : {}),
   });
   const lines = [
     `# Load guide: ${world.name}`,
@@ -96,11 +100,23 @@ export async function exportWorld(storage: Storage, worldId: string): Promise<Fi
   for (const e of entities) {
     const page = (await storage.getPage(e.id)) as EntityPage;
     const facts = await exportFacts(storage, e, (f) => f.campaignId === null, slugOf);
-    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page, facts ? { extra: { facts } } : {}));
+    const image = imageFm(e.image, e.slug);
+    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page, { extra: { ...(facts && { facts }), ...(image && { image }) } }));
   }
   const timeline = await exportTimelineFile(storage, worldId, null, new Map(entities.map((e) => [e.id, e.slug])));
   if (timeline) files.set(`${root}/${TIMELINE_FILE}`, timeline);
   return new Map([...files].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** The image files a world export names (SPEC "Images"), at the paths its front matter gives. */
+export async function exportWorldImages(storage: Storage, store: FileStore, worldId: string): Promise<ImageFiles> {
+  const world = await storage.getWorld(worldId);
+  if (!world) throw new Error(`world ${worldId} not found`);
+  const root = `worlds/${slugify(world.name)}`;
+  const out: ImageFiles = new Map();
+  await collectImage(store, world.cover, root, COVER_NAME, out);
+  for (const e of await storage.listEntities(worldId)) await collectImage(store, e.image, root, e.slug, out);
+  return out;
 }
 
 export interface WorldImportPlan {
@@ -138,7 +154,7 @@ export function planWorldImport(files: Files): WorldImportPlan {
 }
 
 /** Write a validated world import as a new world owned by `ownerId`. */
-export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, opts: { ownerId: string; meta: WriteMeta }): Promise<World> {
+export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, opts: { ownerId: string; meta: WriteMeta; images?: ImageImport }): Promise<World> {
   const wfm = plan.world;
   const world = await storage.createWorld(
     { ownerId: opts.ownerId, name: wfm.name, pitch: wfm.pitch, depth: wfm.depth, defaultApprovalMode: wfm.default_approval_mode, asOfStoryTime: wfm.as_of ?? null },
@@ -146,9 +162,14 @@ export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, 
   );
   const idOf = new Map<string, string>();
   for (const { page } of plan.pages) {
-    const { factsFm: _facts, ...input } = page;
+    const { factsFm: _facts, imageFm, ...input } = page;
     const e = await storage.createEntity({ ...input, worldId: world.id }, opts.meta);
     idOf.set(e.slug, e.id);
+    await applyPageImage(storage, opts.images, plan.root, e.id, imageFm, opts.ownerId, opts.meta);
+  }
+  if (opts.images && wfm.cover) {
+    const cover = await storeImage(opts.images.store, opts.images.files, plan.root, wfm.cover, opts.ownerId);
+    if (cover) await storage.updateWorld(world.id, { cover }, opts.meta);
   }
   // Facts name other pages, so they go in once every page exists.
   for (const { page } of plan.pages) await applyFacts(storage, idOf.get(page.slug!)!, page.factsFm, null, idOf, opts.meta);
@@ -163,7 +184,7 @@ export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, 
 export async function importWorld(
   storage: Storage,
   files: Files,
-  opts: { ownerId: string; meta: WriteMeta },
+  opts: { ownerId: string; meta: WriteMeta; images?: ImageImport },
 ): Promise<World> {
   return applyWorldImport(storage, planWorldImport(files), opts);
 }

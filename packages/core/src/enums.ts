@@ -155,3 +155,13 @@ export const Fact = z.object({
 });
 export type Fact = z.infer<typeof Fact>;
 export const Facts = z.array(Fact);
+
+/** Image file types the web app accepts (SPEC "Images"). */
+export const IMAGE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
+export type ImageType = keyof typeof IMAGE_TYPES;
+/** The largest image the engine stores, after the web app resizes it. */
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/** A page's image or a world's cover: a key in the file store, alt text and who uploaded it (a user id, or null). */
+export const ImageRef = z.object({ key: z.string().min(1).max(300), alt: z.string().max(300), uploadedBy: z.string().nullable() });
+export type ImageRef = z.infer<typeof ImageRef>;

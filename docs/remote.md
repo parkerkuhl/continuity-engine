@@ -61,6 +61,25 @@ Magic Link template: Supabase puts the session in the URL fragment and `/auth/ca
 itself. (A custom template may instead link to `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email`;
 the callback accepts that too. Supabase only lets you edit templates once custom SMTP is set up.)
 
+## Image storage (Supabase Storage)
+
+Page images and world covers (SPEC "Images") live in a private Storage bucket named `images`. The web app reaches it
+with the signed-in user's session, so these policies keep each account to its own folder (every key starts with
+the owner's user id). Run once in the Supabase SQL editor:
+
+```sql
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('images', 'images', false, 2097152, array['image/png', 'image/jpeg', 'image/webp'])
+on conflict (id) do nothing;
+
+create policy "images: read own" on storage.objects for select to authenticated
+  using (bucket_id = 'images' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "images: add own" on storage.objects for insert to authenticated
+  with check (bucket_id = 'images' and (storage.foldername(name))[1] = auth.uid()::text);
+```
+
+Files are never updated or deleted (an older page version can point at an older image), so no update or delete policy.
+
 ## Adding the connector in Claude
 
 Settings, Connectors, Add custom connector, URL `<production URL>/mcp`. Claude registers itself, opens the

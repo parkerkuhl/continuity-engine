@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Scope } from "@continuity/core";
 import { app } from "@/lib/server";
 import { TYPE_LABEL, TYPE_PLURAL } from "./wiki-browser";
+import { ImageCard } from "./image-card";
 
 /**
  * The top of a world's wiki (gap list Phase 1, SPEC "World home"): pages by type, the campaigns played in this
@@ -12,6 +13,9 @@ export async function WorldHome({ scope }: { scope: Scope }) {
   const w = scope.world;
   return (
     <section aria-label="World home" className="grid gap-4 sm:grid-cols-3">
+      <div className="sm:col-span-3">
+        <ImageCard image={w.cover} target={{ worldId: w.id }} path={`/w/${w.id}`} name={w.name} kind="cover" />
+      </div>
       <div className="card-sm flex flex-col gap-2">
         <h2 className="text-[15px] font-semibold">In this world</h2>
         {home.counts.length ? (
