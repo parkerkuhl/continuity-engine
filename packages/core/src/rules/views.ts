@@ -8,6 +8,8 @@
 import type { Campaign, Chapter, Entity, GmNote, PcSheet, Ruling, Scene, Section, Thread, TimelineEntry, Update, Version, VoiceAnchor, World } from "../storage/types";
 import { slugify } from "../slug";
 import { mentions } from "../autolink";
+import { FACT_FIELDS, type FactField } from "../enums";
+import { describeFacts, type FactView } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type RulesEngine } from "./engine";
 
@@ -117,6 +119,8 @@ export interface EntityView {
   /** Newest first: the entity's own versions and its sections'. */
   history: (Version & { label: string; restorable: boolean; scene: { chapter: number; number: number } | null })[];
   profile: EntityProfile;
+  /** Quick facts: the type's fields, the facts this view may show, and how many secret ones it left out. */
+  facts: { fields: readonly FactField[]; shown: FactView[]; hidden: number; hiddenFields: string[] };
 }
 
 export interface Dashboard {
@@ -205,6 +209,8 @@ export interface CastRow {
   lastSeen: { chapter: number; number: number } | null;
   /** The newest status-change or death update about them the view may show. */
   latestStatus: Pick<Update, "id" | "type" | "bodyMd" | "chapter"> | null;
+  /** Quick facts the view may show (faction, stance and status among them). */
+  facts: FactView[];
 }
 
 /** The top of a world's wiki (SPEC "World home"). */
@@ -403,7 +409,11 @@ export class WebViews {
     history.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
     const summaryLatest = prov(newest(pageVersions.filter((v) => summaryOf(v.before) !== summaryOf(v.after))));
     const profile = await this.profile(scope, e, page.sections, sections);
-    return { page: { ...page, sections }, summaryLatest, hiddenSections, updates, hiddenUpdates, history, profile };
+    const allFacts = await describeFacts(this.storage, e, scope.campaign?.id ?? null, scope.pc?.id ?? null);
+    const shownFacts = scope.spoilers ? allFacts : allFacts.filter((f) => !f.secret);
+    const hiddenFields = allFacts.filter((f) => !shownFacts.includes(f)).map((f) => f.fact.field);
+    const facts = { fields: FACT_FIELDS[e.type], shown: shownFacts, hidden: hiddenFields.length, hiddenFields };
+    return { page: { ...page, sections }, summaryLatest, hiddenSections, updates, hiddenUpdates, history, profile, facts };
   }
 
   /** Finds the scene in play at a moment: the campaign's last scene started at or before it. */
@@ -728,6 +738,8 @@ export class WebViews {
       const toPc = await this.toPc(scope, e);
       if (!s && !toPc) continue;
       const latest = [...status].reverse().find((u) => u.entityIds.includes(e.id)) ?? null;
+      const allFacts = await describeFacts(this.storage, e, c.id, pcId);
+      const facts = scope.spoilers ? allFacts : allFacts.filter((f) => !f.secret);
       const row: CastRow = {
         entity: { id: e.id, slug: e.slug, name: e.name, summary: e.summary },
         toPc,
@@ -735,6 +747,7 @@ export class WebViews {
         firstSeen: s ? { chapter: s.first.chapter, number: s.first.number } : null,
         lastSeen: s ? { chapter: s.last.chapter, number: s.last.number } : null,
         latestStatus: latest && { id: latest.id, type: latest.type, bodyMd: latest.bodyMd, chapter: latest.chapter },
+        facts,
       };
       (s ? met : notSeen).push(row);
     }

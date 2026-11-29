@@ -381,6 +381,31 @@ try {
     expect(home.includes("Run 1") && /2 characters/.test(home), `the world home is missing campaigns or counts: ${home}`);
   });
 
+  await check("Gap list Phase 3: quick facts Claude sets show on the page, the user edits them, and the Cast page lists them", async () => {
+    const c = await claude();
+    await c.call("open_campaign", { campaign_id: campaignId });
+    await c.call("read_entity", { campaign_id: campaignId, entity: "Rickard Snow" });
+    const r = await c.call("edit_entity", { campaign_id: campaignId, entity: "Rickard Snow", facts: { faction: "the Company", home: "Old Volantis" } });
+    const bad = await c.call("edit_entity", { campaign_id: campaignId, entity: "Rickard Snow", facts: { stance: "friendly" } });
+    await c.close();
+    expect(!r.isError, `edit_entity facts failed: ${r.text}`);
+    expect(bad.isError && /ally, rival, neutral/.test(bad.text), `a bad stance wasn't refused: ${bad.text}`);
+    await page.goto(`${C}/e/rickard-snow`);
+    const facts = page.getByRole("region", { name: "Quick facts" });
+    const before = await facts.innerText();
+    expect(before.includes("Golden Company") && before.includes("Volantis"), `the page doesn't show the facts: ${before}`);
+    await facts.getByText("Edit quick facts").click();
+    await facts.getByLabel("Stance to the PC").selectOption("ally");
+    await facts.getByRole("button", { name: "Save quick facts" }).click();
+    await facts.getByText("Quick fact saved.").waitFor();
+    await page.waitForFunction(() => document.querySelector('[aria-labelledby="facts-h"] dl')?.textContent?.includes("Ally"));
+    expect((await facts.getByLabel("Stance to the PC").inputValue()) === "ally", "the form doesn't show the saved stance");
+    await shot("18-quick-facts");
+    await page.goto(`${C}/cast`);
+    const row = await page.getByRole("region", { name: "Met" }).innerText();
+    expect(row.includes("Faction: Golden Company") && row.includes("Stance to the PC: Ally"), `the Cast page doesn't show the facts: ${row}`);
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -400,4 +425,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 10 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 11 ? 0 : 1);

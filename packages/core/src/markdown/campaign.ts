@@ -31,6 +31,7 @@ import {
   Author,
   CampaignSettings,
   GmNoteKind,
+  type EntityType,
   Kebab,
   RulingOrigin,
   Severity,
@@ -42,7 +43,8 @@ import {
 import { slugify } from "../slug";
 import type { ConflictRef } from "../enums";
 import type { Campaign, NewSection, Section, Storage, World, WriteMeta } from "../storage/types";
-import { PageFormatError, parseEntityPage, parseSectionList, renderEntityPage, renderFrontMatter, renderSectionList, splitFrontMatter } from "./entity-page";
+import { FactsFrontMatter, PageFormatError, parseEntityPage, parseSectionList, renderEntityPage, renderFrontMatter, renderSectionList, splitFrontMatter } from "./entity-page";
+import { applyFacts, checkFacts, exportFacts } from "./facts-file";
 import { check, escapeBody, heading, sections, splitOptionalFrontMatter } from "./multi";
 import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, secretPositions, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
 import { applyWorldImport, entityPath, exportWorld, LOAD_GUIDE, planWorldImport, type Files } from "./world";
@@ -75,6 +77,7 @@ const OverlayFrontMatter = z.object({
   locked_sections: z.array(Kebab).default([]),
   knows: Knows,
   world_knows: Knows,
+  facts: FactsFrontMatter,
 });
 
 const VoiceFrontMatter = z.object({
@@ -149,14 +152,17 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     const own = page.sections.filter((s) => s.campaignId === campaignId).sort((a, b) => a.order - b.order);
     const knows = await knowsOf(own);
     if (e.campaignId === campaignId) {
-      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: Object.keys(knows).length ? { knows } : {} }));
+      const facts = await exportFacts(storage, e, (f) => f.campaignId === null || f.campaignId === campaignId, slugOf);
+      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: { ...(Object.keys(knows).length ? { knows } : {}), ...(facts && { facts }) } }));
       continue;
     }
     const worldKnows = await knowsOf((await storage.getPage(e.id))!.sections);
-    if (!own.length && !Object.keys(worldKnows).length) continue;
+    const facts = await exportFacts(storage, e, (f) => f.campaignId === campaignId, slugOf);
+    if (!own.length && !Object.keys(worldKnows).length && !facts) continue;
     const fm = renderFrontMatter({
       id: e.slug,
       overlay: true,
+      ...(facts && { facts }),
       ...(own.some((s) => s.lockedByUser) ? { locked_sections: own.filter((s) => s.lockedByUser).map((s) => s.key) } : {}),
       ...(Object.keys(knows).length ? { knows } : {}),
       ...(Object.keys(worldKnows).length ? { world_knows: worldKnows } : {}),
@@ -297,7 +303,7 @@ interface CampaignPlan {
   root: string;
   campaign: z.infer<typeof CampaignFrontMatter>;
   pages: { path: string; page: ReturnType<typeof parseEntityPage>; knows: Record<string, string[]> }[];
-  overlays: { path: string; id: string; sections: NewSection[]; knows: Record<string, string[]>; worldKnows: Record<string, string[]> }[];
+  overlays: { path: string; id: string; sections: NewSection[]; knows: Record<string, string[]>; worldKnows: Record<string, string[]>; facts: FactsFrontMatter }[];
   voice: (z.infer<typeof VoiceFrontMatter> & { sample: string; profile: string }) | null;
   rulings: { text: string; origin: z.infer<typeof RulingOrigin> }[];
   pc: Record<string, unknown> | null;
@@ -326,7 +332,7 @@ function planCampaign(files: Files): CampaignPlan {
         const fm = check(OverlayFrontMatter, data, path);
         const parsed = parseSectionList(body, path, fm.locked_sections);
         if (parsed.hasSummary) throw new PageFormatError(path, "an overlay holds campaign sections only; the summary belongs to the world page");
-        plan.overlays.push({ path, id: fm.id, sections: parsed.sections, knows: fm.knows, worldKnows: fm.world_knows });
+        plan.overlays.push({ path, id: fm.id, sections: parsed.sections, knows: fm.knows, worldKnows: fm.world_knows, facts: fm.facts });
       } else {
         const page = parseEntityPage(md, path);
         const { knows } = check(z.object({ knows: Knows }), data, path);
@@ -381,7 +387,7 @@ function planCampaign(files: Files): CampaignPlan {
 }
 
 /** World page slugs with their world section keys, from a world plan or from storage. */
-type WorldIndex = Map<string, Set<string>>;
+type WorldIndex = Map<string, { keys: Set<string>; type: EntityType }>;
 
 /** `taken`: slugs already used in the target world by other campaigns' own pages (slugs are unique per world). */
 function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, worldSecrets: Set<number>): void {
@@ -405,7 +411,10 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
     }
   };
 
-  for (const { path, page, knows } of plan.pages) needKeys(knows, pageKeys.get(page.slug!)!, path, "knows");
+  for (const { path, page, knows } of plan.pages) {
+    needKeys(knows, pageKeys.get(page.slug!)!, path, "knows");
+    checkFacts(page.factsFm, page.type, known, path);
+  }
   const overlaid = new Map<string, string>();
   for (const o of plan.overlays) {
     if (!world.has(o.id)) throw new PageFormatError(o.path, `overlay of "${o.id}", which is not a world page`);
@@ -413,7 +422,8 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
     if (prior) throw new PageFormatError(o.path, `"${o.id}" is also overlaid by ${prior}`);
     overlaid.set(o.id, o.path);
     needKeys(o.knows, new Set(o.sections.map((s) => s.key!)), o.path, "knows");
-    needKeys(o.worldKnows, world.get(o.id)!, o.path, "world_knows");
+    needKeys(o.worldKnows, world.get(o.id)!.keys, o.path, "world_knows");
+    checkFacts(o.facts, world.get(o.id)!.type, known, o.path);
   }
 
   const root = plan.root;
@@ -448,7 +458,7 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
       const [slug, key] = c.section.split("#") as [string, string];
       const keys =
         c.layer === "world"
-          ? world.get(slug)
+          ? world.get(slug)?.keys
           : (pageKeys.get(slug) ?? new Set(plan.overlays.find((o) => o.id === slug)?.sections.map((s) => s.key!) ?? []));
       if (!keys?.has(key)) throw new PageFormatError(path, `conflicts with section ${c.section} (${c.layer}), which doesn't exist`);
     }
@@ -478,7 +488,7 @@ export async function importCampaign(
     index = new Map();
     for (const e of await storage.listEntities(existing.id)) {
       const page = (await storage.getPage(e.id))!;
-      index.set(e.slug, new Set(page.sections.map((s) => s.key)));
+      index.set(e.slug, { keys: new Set(page.sections.map((s) => s.key)), type: e.type });
     }
     for (const c of await storage.listCampaigns(existing.id)) {
       for (const e of await storage.listEntities(existing.id, { campaignId: c.id })) if (e.campaignId === c.id) taken.add(e.slug);
@@ -488,7 +498,7 @@ export async function importCampaign(
       throw new Error(`this export has no world folder (worlds/<slug>/${LOAD_GUIDE}); import it into an existing world instead`);
     }
     worldPlan = planWorldImport(worldFiles);
-    index = new Map(worldPlan.pages.map(({ page }) => [page.slug!, new Set((page.sections ?? []).map((s) => s.key ?? slugify(s.heading)))]));
+    index = new Map(worldPlan.pages.map(({ page }) => [page.slug!, { keys: new Set((page.sections ?? []).map((s) => s.key ?? slugify(s.heading))), type: page.type }]));
   }
   const worldSecrets = secretPositions(existing ? (await storage.listTimelineEntries(existing.id, { campaignId: null })).filter((t) => !t.campaignId) : worldPlan!.timeline.entries.map((t) => t.attrs));
   validate(plan, index, taken, worldSecrets);
@@ -517,7 +527,8 @@ export async function importCampaign(
   const idOf = new Map<string, string>();
   for (const e of await storage.listEntities(world.id)) idOf.set(e.slug, e.id);
   for (const { page } of plan.pages) {
-    const created = await storage.createEntity({ ...page, worldId: world.id, campaignId: cid }, meta);
+    const { factsFm: _facts, ...input } = page;
+    const created = await storage.createEntity({ ...input, worldId: world.id, campaignId: cid }, meta);
     idOf.set(created.slug, created.id);
   }
   const ids = (slugs: string[]) => slugs.map((s) => idOf.get(s)!);
@@ -534,6 +545,8 @@ export async function importCampaign(
       if (holders.length) await storage.addSectionKnowers(await sectionId(slug, key, layer), ids(holders), meta);
     }
   };
+  for (const { page } of plan.pages) await applyFacts(storage, idOf.get(page.slug!)!, page.factsFm, cid, idOf, meta);
+  for (const o of plan.overlays) await applyFacts(storage, idOf.get(o.id)!, o.facts, cid, idOf, meta);
   for (const { page, knows } of plan.pages) await addKnowers(page.slug!, knows, "campaign");
   for (const o of plan.overlays) {
     await addKnowers(o.id, o.knows, "campaign");

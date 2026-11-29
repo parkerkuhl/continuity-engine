@@ -174,6 +174,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         source: Source.describe("canon, ruling, invention, or unverified (drafted from an established setting)"),
         summary: z.string().default("").describe("the short current-state block read first"),
         sections: z.array(sectionInput).default([]),
+        facts: z.record(z.string(), z.string().nullable()).optional().describe("quick facts by field, e.g. {\"age\": \"40\", \"home\": \"Volantis\", \"status\": \"alive\"}. Character: age, home (a page), faction (a page), status (alive, dead, missing, unknown), stance (ally, rival, neutral). Place: region, ruler (pages), population. Faction: leader, base (pages). Item: holder (a page). Event: when, where (a page). Name pages by name or slug; null clears a fact"),
       },
     },
     (a) =>
@@ -187,6 +188,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           source: a.source,
           summary: a.summary,
           sections: a.sections.map((s) => ({ heading: s.heading, body: s.body, ...(s.key && { key: s.key }), ...(s.visibility && { visibility: s.visibility }) })),
+          ...(a.facts && { facts: a.facts }),
         });
         if (!r.ok) return refused(r.refusal);
         const note =
@@ -202,7 +204,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     {
       title: "Edit entity",
       description:
-        "Edits a page's summary, sections or source. During play, read the entity this session first (get_context or read_entity), and pass knows when the PC doesn't know the new text: a public section's change is then stored as a secret section (key <key>-secret) known to those characters, until log_scene secrets_learned names the PC. While building a world (no campaign open), pass world_id instead. Sections the user edited are locked: log an update with proposes_section instead.",
+        "Edits a page's summary, sections, quick facts or source. During play, read the entity this session first (get_context or read_entity), and pass knows when the PC doesn't know the new text: a public section's change is then stored as a secret section (key <key>-secret) known to those characters, until log_scene secrets_learned names the PC. While building a world (no campaign open), pass world_id instead. Sections the user edited are locked: log an update with proposes_section instead.",
       inputSchema: {
         entity: z.string().describe("entity id, slug, name or alias"),
         campaign_id: z.string().optional(),
@@ -210,6 +212,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         summary: z.string().optional(),
         source: z.enum(["canon", "invention", "unverified"]).optional().describe("e.g. canon once the user confirms an unverified page"),
         sections: z.array(z.object({ key: kebab, heading: z.string().optional(), body: z.string().optional(), visibility: Visibility.optional() })).default([]),
+        facts: z.record(z.string(), z.string().nullable()).optional().describe("quick facts by field, e.g. {\"age\": \"40\", \"home\": \"Volantis\", \"status\": \"alive\"}. Character: age, home (a page), faction (a page), status (alive, dead, missing, unknown), stance (ally, rival, neutral). Place: region, ruler (pages), population. Faction: leader, base (pages). Item: holder (a page). Event: when, where (a page). Name pages by name or slug; null clears a fact. During play they go to this campaign; with knows and the PC not among them, they are stored as secret"),
         knows: z
           .array(z.string())
           .optional()
@@ -232,6 +235,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           ...(a.source && { source: a.source }),
           sections: a.sections,
           ...(a.knows && { knows: a.knows }),
+          ...(a.facts && { facts: a.facts }),
         });
         if (!r.ok) return refused(r.refusal);
         const note =
@@ -454,12 +458,13 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
             z.object({
               entity: z.string().optional().describe("the page the secret is on"),
               section: kebab.optional().describe("key of the secret section"),
+              fact: kebab.optional().describe("or: the field of a secret quick fact on that page (e.g. faction), instead of section"),
               timeline_entry: z.string().optional().describe("or: the id of a secret timeline entry (from read_timeline), instead of entity and section"),
               by: z.array(z.string()).min(1).describe("who learned it; include the PC if they did"),
             }),
           )
           .default([])
-          .describe("secret sections or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
+          .describe("secret sections, secret quick facts or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
       },
     },
     (a) =>

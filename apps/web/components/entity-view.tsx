@@ -12,6 +12,7 @@ import { ConfirmedForm, InlineEditor } from "./section-editor";
 import { EmptySlots, type Slot } from "./empty-slots";
 import { ApproveButton, Knows, RejectButton, Severity, StatusPill, TagChips, chapterTag, editProps, extraTags } from "./update-card";
 import { PcSheetBody, text } from "./pc-sheet";
+import { QuickFacts } from "./quick-facts";
 import { UpdateItem } from "./update-item";
 import { VisibilityButton } from "./visibility-button";
 import { SourcePill, TYPE_LABEL, TYPE_PLURAL } from "./wiki-browser";
@@ -533,6 +534,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
 
             <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
               {toPcSection && toPc && sectionCard(toPcSection, null, true)}
+              <QuickFacts scope={scope} entityId={page.id} path={path} facts={view.facts} pages={links} />
               {scope.campaign && (
                 <section className="card-sm flex flex-col gap-2.5">
                   <h2 className="text-[15px] font-semibold">Appearances</h2>

@@ -1,0 +1,1 @@
+ALTER TABLE `entities` ADD `facts` text DEFAULT '[]' NOT NULL;

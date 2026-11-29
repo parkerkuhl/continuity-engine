@@ -2,6 +2,7 @@
  * Compact Markdown for Claude. Secret material (secret sections, GM notes) always goes in one final
  * `GM ONLY` block so it is easy not to read out (SPEC "Spoiler model").
  */
+import { FACT_FIELDS } from "@continuity/core";
 import type {
   TimelineEntry,
   CampaignOpened,
@@ -140,6 +141,12 @@ function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
   ];
   const secret: string[] = [];
   const updates: string[] = [];
+  const openFacts = ctx.facts.filter((f) => !f.secret);
+  const secretFacts = ctx.facts.filter((f) => f.secret);
+  if (openFacts.length) open.push(`Quick facts: ${openFacts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
+  if (secretFacts.length) {
+    secret.push(`### ${e.name}: quick facts the PC doesn't know`, ...secretFacts.map((f) => `- ${f.label}: ${f.text}${f.knowers.length ? ` (known to ${f.knowers.join(", ")})` : ""}`));
+  }
   for (const i of ctx.items) {
     if (i.secret && i.kind === "update") secret.push(`### ${e.name}: update the PC doesn't know\n${itemText(i)}`);
     else if (i.secret) secret.push(`### ${e.name}: ${i.kind === "section" ? i.section.heading : "secret"}\n${i.kind === "section" ? i.section.bodyMd : ""}`);
@@ -177,6 +184,8 @@ export function renderContext(c: SceneContext): string {
 export function renderEntity(page: EntityPage, ctx: EntityContext, view: "gm" | "player", pcKnows: Set<string>): string {
   if (view === "player") {
     const lines = [`# ${page.name} (${page.type})`];
+    const facts = ctx.facts.filter((f) => !f.secret);
+    if (facts.length) lines.push(`Quick facts: ${facts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
     if (page.summary) lines.push(page.summary);
     for (const s of page.sections.filter((s) => s.visibility === "public" || pcKnows.has(s.id))) lines.push("", `## ${s.heading}`, s.bodyMd);
     const known = ctx.items.filter((i): i is Extract<ContextItem, { kind: "update" }> => i.kind === "update" && pcKnows.has(i.update.id));
@@ -191,6 +200,11 @@ export function renderEntity(page: EntityPage, ctx: EntityContext, view: "gm" | 
 export function renderStoredPage(p: EntityPage, note: string): string {
   const lines = [`${note}`, `# ${p.name} (${p.type}, ${p.slug}, source: ${p.source}${p.status === "proposed" ? ", proposed" : ""})`];
   if (p.aliases.length) lines.push(`Aliases: ${p.aliases.join(", ")}`);
+  if (p.facts.length) {
+    const kinds = new Map(FACT_FIELDS[p.type].map((f) => [f.key, f.kind]));
+    const shown = p.facts.map((f) => `${f.field}${kinds.get(f.field) === "page" ? "" : `: ${f.value}`}${f.campaignId ? " [campaign]" : ""}${f.visibility === "secret" ? " [secret]" : ""}`);
+    lines.push(`Quick facts set: ${shown.join(" · ")}`);
+  }
   if (p.summary) lines.push("", p.summary);
   const secret: string[] = [];
   for (const s of p.sections) {
@@ -218,6 +232,9 @@ export function renderLogged(r: SceneLogged): string {
   if (refused.length) lines.push("", "Fix the refused updates and log them again with log_scene; the stored ones are kept.");
   if (stored.some((x) => x.ok && x.status === "proposed")) lines.push("Proposed updates are soft canon until the user approves them.");
   if (r.threads.length) lines.push("", "Threads:", ...r.threads.map((t) => `- ${t.title} [${t.state}]`));
+  if (r.factsLearned.length) {
+    lines.push("", "Secret quick facts learned:", ...r.factsLearned.map((x) => `- ${x.entity.name}, ${x.fact.field}: now known by ${x.knowers.map((k) => k.name).join(", ")}`));
+  }
   if (r.historyLearned.length) {
     lines.push("", "Timeline secrets learned:", ...r.historyLearned.map((x) => `- "${x.entry.title}": now known by ${x.knowers.map((k) => k.name).join(", ")}`));
   }
