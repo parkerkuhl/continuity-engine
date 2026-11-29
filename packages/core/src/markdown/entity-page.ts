@@ -29,6 +29,8 @@ export const PageFrontMatter = z.object({
   locked_sections: z.array(Kebab).default([]),
   facts: FactsFrontMatter,
   image: ImageFrontMatter.optional(),
+  /** The page this one sits inside (a slug). */
+  parent: Kebab.optional(),
 });
 
 const HEADING = /^(.*?)\s*(?:<!--(.*?)-->)?\s*$/;
@@ -91,7 +93,7 @@ export function renderSectionList(summary: string | null, sections: Pick<Section
 }
 
 /** Parse a page into the input for `Storage.createEntity` (minus `worldId`). */
-export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId" | "facts"> & { factsFm: FactsFrontMatter; imageFm?: ImageFrontMatter } {
+export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId" | "facts"> & { factsFm: FactsFrontMatter; imageFm?: ImageFrontMatter; parentFm?: string } {
   const { data, body } = splitFrontMatter(md, file);
   const fmResult = PageFrontMatter.safeParse(data);
   if (!fmResult.success) {
@@ -99,7 +101,7 @@ export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worl
   }
   const fm = fmResult.data;
   const { summary, sections } = parseSectionList(body, file, fm.locked_sections);
-  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections, factsFm: fm.facts, ...(fm.image && { imageFm: fm.image }) };
+  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections, factsFm: fm.facts, ...(fm.image && { imageFm: fm.image }), ...(fm.parent && { parentFm: fm.parent }) };
 }
 
 /** The inverse of `renderSectionList`. `summary` is "" when there is no `## Summary`. */

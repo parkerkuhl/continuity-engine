@@ -101,11 +101,31 @@ export async function exportWorld(storage: Storage, worldId: string): Promise<Fi
     const page = (await storage.getPage(e.id)) as EntityPage;
     const facts = await exportFacts(storage, e, (f) => f.campaignId === null, slugOf);
     const image = imageFm(e.image, e.slug);
-    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page, { extra: { ...(facts && { facts }), ...(image && { image }) } }));
+    const parent = e.parentId ? slugOf.get(e.parentId) : undefined;
+    files.set(`${root}/${entityPath(e)}`, renderEntityPage(page, { extra: { ...(parent && { parent }), ...(facts && { facts }), ...(image && { image }) } }));
   }
   const timeline = await exportTimelineFile(storage, worldId, null, new Map(entities.map((e) => [e.id, e.slug])));
   if (timeline) files.set(`${root}/${TIMELINE_FILE}`, timeline);
   return new Map([...files].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** Each page's `parent` must be a page the import knows, and the parents may not loop. */
+export function checkParents(pages: { path: string; page: { slug?: string; parentFm?: string } }[], known: Set<string>): void {
+  const parentOf = new Map(pages.filter((p) => p.page.parentFm).map((p) => [p.page.slug!, p.page.parentFm!]));
+  for (const { path, page } of pages) {
+    if (!page.parentFm) continue;
+    if (!known.has(page.parentFm)) throw new PageFormatError(path, `parent "${page.parentFm}" is not a page here`);
+    const seen = new Set([page.slug!]);
+    for (let p: string | undefined = page.parentFm; p; p = parentOf.get(p)) {
+      if (seen.has(p)) throw new PageFormatError(path, `parent "${page.parentFm}" makes a loop`);
+      seen.add(p);
+    }
+  }
+}
+
+/** Set each imported page's parent (one entity write each), once every page exists. */
+export async function applyParents(storage: Storage, pages: { page: { slug?: string; parentFm?: string } }[], idOf: Map<string, string>, meta: WriteMeta): Promise<void> {
+  for (const { page } of pages) if (page.parentFm) await storage.updateEntity(idOf.get(page.slug!)!, { parentId: idOf.get(page.parentFm)! }, meta);
 }
 
 /** The image files a world export names (SPEC "Images"), at the paths its front matter gives. */
@@ -148,6 +168,7 @@ export function planWorldImport(files: Files): WorldImportPlan {
     seen.set(page.slug!, path);
   }
   for (const { path, page } of pages) checkFacts(page.factsFm, page.type, new Set(seen.keys()), path);
+  checkParents(pages, new Set(seen.keys()));
   const timeline = files.has(timelinePath) ? parseTimelineFile(files.get(timelinePath)!, timelinePath) : EMPTY_TIMELINE;
   checkTimelinePages(timeline, new Set(seen.keys()), timelinePath);
   return { root, world: fmResult.data, pages, timeline };
@@ -162,7 +183,7 @@ export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, 
   );
   const idOf = new Map<string, string>();
   for (const { page } of plan.pages) {
-    const { factsFm: _facts, imageFm, ...input } = page;
+    const { factsFm: _facts, imageFm, parentFm: _parent, ...input } = page;
     const e = await storage.createEntity({ ...input, worldId: world.id }, opts.meta);
     idOf.set(e.slug, e.id);
     await applyPageImage(storage, opts.images, plan.root, e.id, imageFm, opts.ownerId, opts.meta);
@@ -171,7 +192,8 @@ export async function applyWorldImport(storage: Storage, plan: WorldImportPlan, 
     const cover = await storeImage(opts.images.store, opts.images.files, plan.root, wfm.cover, opts.ownerId);
     if (cover) await storage.updateWorld(world.id, { cover }, opts.meta);
   }
-  // Facts name other pages, so they go in once every page exists.
+  // Parents and facts name other pages, so they go in once every page exists.
+  await applyParents(storage, plan.pages, idOf, opts.meta);
   for (const { page } of plan.pages) await applyFacts(storage, idOf.get(page.slug!)!, page.factsFm, null, idOf, opts.meta);
   await applyTimeline(storage, plan.timeline, { worldId: world.id, campaignId: null }, idOf, opts.meta);
   return world;

@@ -40,7 +40,8 @@ export function SourcePill({ source, prefix }: { source: Entity["source"]; prefi
 }
 
 export async function WikiBrowser({ scope, query, source, type, view }: { scope: Scope; query?: string; source?: string; type?: string; view?: string }) {
-  const list = view === "list";
+  const layout: Layout = view === "list" || view === "tree" ? view : "cards";
+  const list = layout === "list";
   const src = SOURCES.includes(source as Entity["source"]) ? (source as Entity["source"]) : undefined;
   const all = (await wikiView(scope, query)).flatMap((g) => g.entities);
   const typed = all.filter((r) => !type || r.entity.type === type);
@@ -48,9 +49,10 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
   const base = basePath(scope);
   const wiki = scope.campaign ? `${base}/wiki` : base;
   const jumpIndex = (await wikiView(scope)).flatMap((g) => g.entities.map(({ entity: e }) => ({ slug: e.slug, name: e.name, aliases: e.aliases, type: e.type })));
-  const href = (p: { type?: string | undefined; source?: string | undefined; list?: boolean }) => {
+  const href = (p: { type?: string | undefined; source?: string | undefined; layout?: Layout }) => {
     const q = new URLSearchParams();
-    if (p.list ?? list) q.set("view", "list");
+    const l = p.layout ?? layout;
+    if (l !== "cards") q.set("view", l);
     if (query) q.set("q", query);
     if (p.type) q.set("type", p.type);
     if (p.source) q.set("source", p.source);
@@ -107,7 +109,7 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
         <QuickJumpInput index={jumpIndex} base={base} {...(query && { defaultValue: query })} />
         {type && <input type="hidden" name="type" value={type} />}
         {src && <input type="hidden" name="source" value={src} />}
-        {list && <input type="hidden" name="view" value="list" />}
+        {layout !== "cards" && <input type="hidden" name="view" value={layout} />}
         {query && (
           <Link href={href({ type, source: src })} className="link text-[13px]">
             Clear
@@ -144,20 +146,16 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
             })}
           </div>
           <div role="group" aria-label="Layout" className="flex items-center gap-0.5 rounded-lg bg-sunken p-0.5 text-[13px]">
-            <Link
-              href={href({ type, source: src, list: false })}
-              aria-pressed={!list}
-              className={`flex h-7 items-center rounded-md px-2.5 ${!list ? "bg-surface font-semibold text-ink shadow-sm" : "text-muted hover:text-ink"}`}
-            >
-              Cards
-            </Link>
-            <Link
-              href={href({ type, source: src, list: true })}
-              aria-pressed={list}
-              className={`flex h-7 items-center rounded-md px-2.5 ${list ? "bg-surface font-semibold text-ink shadow-sm" : "text-muted hover:text-ink"}`}
-            >
-              List
-            </Link>
+            {LAYOUTS.map(([l, label]) => (
+              <Link
+                key={l}
+                href={href({ type, source: src, layout: l })}
+                aria-pressed={layout === l}
+                className={`flex h-7 items-center rounded-md px-2.5 ${layout === l ? "bg-surface font-semibold text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+              >
+                {label}
+              </Link>
+            ))}
           </div>
         </div>
       </div>
@@ -204,6 +202,8 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
             </p>
           )}
         </div>
+      ) : layout === "tree" ? (
+        <PageTree rows={sorted} base={base} pc={pc} />
       ) : (
         groups.map(([t, rows]) => (
           <section key={t} aria-labelledby={groups.length > 1 ? `g-${t}` : undefined} className="flex flex-col gap-3">
@@ -254,6 +254,52 @@ function nearMisses(query: string, pages: Entity[]): Entity[] {
     .sort((a, b) => a.d - b.d || a.e.name.localeCompare(b.e.name))
     .slice(0, 3)
     .map((x) => x.e);
+}
+
+type Layout = "cards" | "list" | "tree";
+const LAYOUTS: [Layout, string][] = [
+  ["cards", "Cards"],
+  ["list", "List"],
+  ["tree", "Tree"],
+];
+
+/**
+ * Nested pages (SPEC "Nested pages"): every shown page under its parent, so a city lists its districts and
+ * taverns. A page whose parent isn't shown (filtered out, or none) starts at the top level.
+ */
+function PageTree({ rows, base, pc }: { rows: WikiRow[]; base: string; pc: string | undefined }) {
+  const ids = new Set(rows.map((r) => r.entity.id));
+  const kids = new Map<string | null, WikiRow[]>();
+  for (const r of rows) {
+    const key = r.entity.parentId && ids.has(r.entity.parentId) ? r.entity.parentId : null;
+    kids.set(key, [...(kids.get(key) ?? []), r]);
+  }
+  const branch = (parent: string | null, depth: number, seen: Set<string>): React.ReactNode => {
+    const list = (kids.get(parent) ?? []).filter((r) => !seen.has(r.entity.id));
+    if (!list.length) return null;
+    return (
+      <ul className={depth ? "ml-4 border-l border-line-soft pl-3" : "flex flex-col"} aria-label={depth ? undefined : "Page tree"}>
+        {list.map((r) => {
+          const n = (kids.get(r.entity.id) ?? []).length;
+          return (
+            <li key={r.entity.id} className="py-0.5">
+              <Link href={`${base}/e/${r.entity.slug}`} className="group flex flex-wrap items-baseline gap-x-2 rounded-md px-2 py-1 hover:bg-subtle">
+                <b className="font-serif text-[16px] font-semibold text-ink group-hover:text-accent-ink">{r.entity.name}</b>
+                <span className="text-xs text-faint">
+                  {TYPE_LABEL[r.entity.type]}
+                  {n > 0 && ` · ${n} inside`}
+                  {r.entity.id === pc && " · player character"}
+                </span>
+                {r.line && <span className="w-full truncate text-[13px] text-muted sm:w-auto sm:flex-1">{r.line}</span>}
+              </Link>
+              {branch(r.entity.id, depth + 1, new Set([...seen, r.entity.id]))}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+  return <div className="rounded-xl border border-line bg-surface px-2 py-2">{branch(null, 0, new Set())}</div>;
 }
 
 type WikiRow = { entity: Entity; line: string; toPc: string | null; match?: { alias: string } | { section: string; snippet: string } | null };

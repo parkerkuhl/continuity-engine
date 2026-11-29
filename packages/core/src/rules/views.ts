@@ -121,7 +121,13 @@ export interface EntityView {
   profile: EntityProfile;
   /** Quick facts: the type's fields, the facts this view may show, and how many secret ones it left out. */
   facts: { fields: readonly FactField[]; shown: FactView[]; hidden: number; hiddenFields: string[] };
+  /** Nested pages (SPEC "Nested pages"): the pages above this one, nearest first, and the pages directly inside it. */
+  parents: PageRef[];
+  children: PageRef[];
 }
+
+export type PageRef = Pick<Entity, "id" | "slug" | "name" | "type" | "status">;
+const pageRef = (e: Entity): PageRef => ({ id: e.id, slug: e.slug, name: e.name, type: e.type, status: e.status });
 
 export interface Dashboard {
   campaign: Campaign;
@@ -413,7 +419,12 @@ export class WebViews {
     const shownFacts = scope.spoilers ? allFacts : allFacts.filter((f) => !f.secret);
     const hiddenFields = allFacts.filter((f) => !shownFacts.includes(f)).map((f) => f.fact.field);
     const facts = { fields: FACT_FIELDS[e.type], shown: shownFacts, hidden: hiddenFields.length, hiddenFields };
-    return { page: { ...page, sections }, summaryLatest, hiddenSections, updates, hiddenUpdates, history, profile, facts };
+    const parents = (await this.engine.parentChain(e)).filter((p) => !p.campaignId || p.campaignId === scope.campaign?.id).map(pageRef);
+    const children = (await this.storage.listEntities(scope.world.id, { campaignId: scope.campaign?.id ?? null }))
+      .filter((c) => c.parentId === e.id)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(pageRef);
+    return { page: { ...page, sections }, summaryLatest, hiddenSections, updates, hiddenUpdates, history, profile, facts, parents, children };
   }
 
   /** Finds the scene in play at a moment: the campaign's last scene started at or before it. */

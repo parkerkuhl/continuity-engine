@@ -71,7 +71,7 @@ Two layers: **world** rows hold shared canon; **campaign** rows hold one playthr
 | `updates` | id, campaign\_id, seq, entity\_ids\[\], tags\[\], type, severity (minor, major), status (proposed, confirmed, rejected, retconned, superseded), story\_time, chapter, scene\_id, body\_md, supersedes\_id, author (ai, user) | The tagged log entries written after scenes |
 | `knowledge` | holder\_entity\_id, target\_type (update, section, fact), target\_id | Who knows what. Drives the player-view filter |
 | `rulings` | id, world\_id, campaign\_id, text (verbatim), origin (in\_play, user\_edit), created\_at | Highest precedence |
-| `threads` | id, campaign\_id, parent\_id, title, body\_md, state (open, resolved), tags\[\], opened\_chapter, resolved\_chapter | Plot threads, promises, debts, planted details. `parent_id` nests a thread (a quest) under a larger arc |
+| `threads` | id, campaign\_id, title, body\_md, state (open, resolved), tags\[\], opened\_chapter, resolved\_chapter | Plot threads, promises, debts, planted details |
 | `chapters` | id, campaign\_id, number, title, summary\_md, closed\_at |  |
 | `scenes` | id, campaign\_id, chapter, number, place\_entity\_id, present\_entity\_ids\[\], summary\_md, started\_at, logged\_at | `logged_at` null = scene never logged |
 | `gm_notes` | id, campaign\_id, kind (design, clock, twist, ending, setup, motif), key, body\_md, data (JSON) | Clocks store `{step, steps, advances_on}`. Hidden unless spoilers are on |
@@ -110,7 +110,7 @@ campaigns/<campaign-slug>/
   gm/                     design, clocks, twists (spoiler-gated)
 ```
 
-An entity page has front matter for structured fields and `##` sections for prose. Sections marked `secret` are hidden in player view. Front matter also carries `parent` (a slug), `facts` (secret facts listed with their knowers) and `image` (a path under the world's `images/` folder, which the export writes). In `threads.md`, a thread's heading fields carry its `parent`.
+An entity page has front matter for structured fields and `##` sections for prose. Sections marked `secret` are hidden in player view. Front matter also carries `parent` (a slug), `facts` (secret facts listed with their knowers) and `image` (a path under the world's `images/` folder, which the export writes).
 
 ```markdown
 ---
@@ -182,7 +182,7 @@ Few, chunky tools, so a turn costs one or two calls. Every tool returns compact 
 | `get_context` | campaign\_id, present\[\], place?, threads\[\]? | Summaries for each present entity and the place, latest confirmed and proposed updates for them, what each present character knows, related rulings, the voice block (the anchor's sample word for word, the avoid list and every voice ruling), each entity's quick facts in one line (secret facts in the GM ONLY block), the place's parent chain (tavern, city, region), and glossary terms named in what it returns | Logs each returned entity as read. Resolves aliases. The voice block is there so the GM checks its prose against the sample before every scene |
 | `read_entity` | entity\_id or name | Full page (secret sections only if spoilers on, or always for the GM's own use, see Spoiler model) | Logs a read |
 | `search_wiki` | query, type? | Matching entities with one-line summaries | Full-text over names, aliases, summaries, sections |
-| `log_scene` | campaign\_id, summary, present\[\], place, updates\[\], thread\_changes\[\] (each may name a `parent` thread), pc\_changes?, secrets\_learned\[\]? | Stored scene, each update with its resulting status, any refusals, who now knows each learned secret, whether a voice audit is due | Main write path. Partial success allowed: each update is accepted or refused on its own. `secrets_learned` items (entity, section key, by\[\]) write `knowledge` rows for secret sections; the entity must have been read this session |
+| `log_scene` | campaign\_id, summary, present\[\], place, updates\[\], thread\_changes\[\], pc\_changes?, secrets\_learned\[\]? | Stored scene, each update with its resulting status, any refusals, who now knows each learned secret, whether a voice audit is due | Main write path. Partial success allowed: each update is accepted or refused on its own. `secrets_learned` items (entity, section key, by\[\]) write `knowledge` rows for secret sections; the entity must have been read this session |
 | `close_chapter` | campaign\_id, title, summary | A checklist: entities whose summaries need refreshing, clocks to advance, voice audit due | Claude then calls `edit_entity` and `gm_write` to work through it |
 | `record_ruling` | campaign\_id, text, kind (canon, voice, character\_inner\_life) | Stored ruling | Verbatim text. Top precedence |
 | `update_campaign` | campaign\_id, settings?, as\_of?, pc\_sheet? | Stored settings and PC sheet | Merges into what is stored. For the PC sheet at character creation, the as-of moment, and `(OOC) settings` changes; sheet changes during a scene go in `log_scene` |
@@ -214,7 +214,7 @@ A page the AI creates follows the same modes: it is stored with status `proposed
 
 The AI sets severity on each update. The server forces `major` for these types: death, knowledge (a secret spreading), faction-shift, world-rule.
 
-**Parents and facts.** A page's parent must be in the same world and may not make a loop. A quick fact must be one of its type's fields, and a fact that names a page must resolve to one. A thread's parent must be a thread in the same campaign, with no loop.
+**Parents and facts.** A page's parent must be in the same world and may not make a loop. A quick fact must be one of its type's fields, and a fact that names a page must resolve to one.
 
 **User locks.** Any section or field the user edits gets `locked_by_user`. AI writes to it are refused; the AI may instead log an update proposing a change, which the user sees next to the locked text.
 
@@ -316,7 +316,6 @@ A local Next.js app reading the same SQLite file as the MCP server, through the 
 | GM notes | Story design, clocks and twists, visible only with spoilers on |
 | Cast | Characters the PC has met: To the PC label, faction, stance and status from quick facts, the latest status change, last scene seen and scene count; player view applied |
 | Story so far | Chapter and scene summaries in order, readable and printable |
-| Quests | Threads as a tree by parent, with linked pages, the chapter each opened, and the scenes that changed it |
 | Glossary | A world's glossary terms A to Z, with search |
 
 The spoiler toggle sits in the top bar on every campaign screen and defaults to off. Styling: a plain, readable layout is enough for the MVP; Tailwind with a reading-friendly serif for page bodies.

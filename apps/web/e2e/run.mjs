@@ -439,6 +439,38 @@ try {
     expect(names.some((n) => n.endsWith("images/rickard-snow.webp")) && names.some((n) => n.endsWith("images/_cover.webp")), `the export is missing image files: ${names.filter((n) => n.includes("images/"))}`);
   });
 
+  await check("Gap list Phase 5: Claude nests a page, the page shows breadcrumbs and what sits inside, the user moves a page, and the tree view nests them", async () => {
+    const c = await claude();
+    const made = await c.call("create_entity", { world_id: worldId, type: "place", name: "Essos", source: "canon", summary: "The eastern continent." });
+    const moved = await c.call("edit_entity", { world_id: worldId, entity: "Volantis", parent: "Essos" });
+    const loop = await c.call("edit_entity", { world_id: worldId, entity: "Essos", parent: "Volantis" });
+    await c.call("open_campaign", { campaign_id: campaignId });
+    const read = await c.call("read_entity", { campaign_id: campaignId, entity: "Volantis" });
+    await c.close();
+    expect(!made.isError && !moved.isError, `nesting failed: ${made.text}\n${moved.text}`);
+    expect(loop.isError && /loop/.test(loop.text), `a loop wasn't refused: ${loop.text}`);
+    expect(read.text.includes("Inside: Essos"), `read_entity doesn't name the parent:\n${read.text.slice(0, 300)}`);
+    await page.goto(`${C}/e/volantis`);
+    const crumbs = await page.getByRole("navigation", { name: "Breadcrumb" }).innerText();
+    expect(/Places \/ Essos \/ Volantis/.test(crumbs), `the breadcrumbs don't show the parent: ${crumbs}`);
+    await page.goto(`${C}/e/golden-company`);
+    const place = page.getByRole("region", { name: "Pages inside" });
+    await place.getByText("Put this page inside another").click();
+    await place.getByLabel("Inside").fill("Volantis");
+    await place.getByRole("button", { name: "Save" }).click();
+    await place.getByText("Moved.").waitFor();
+    await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Volantis" }).waitFor();
+    await page.goto(`${C}/e/volantis`);
+    const inside = await page.getByRole("region", { name: "Pages inside" }).innerText();
+    expect(inside.includes("Golden Company"), `Volantis doesn't list the page inside it: ${inside}`);
+    await shot("20-nested-page");
+    await page.goto(`${C}/wiki?view=tree`);
+    const tree = page.getByRole("list", { name: "Page tree" });
+    const nested = await tree.locator("li", { hasText: "Essos" }).first().locator("li", { hasText: "Volantis" }).first().locator("li", { hasText: "Golden Company" }).count();
+    expect(nested === 1, "the tree view doesn't nest Golden Company inside Volantis inside Essos");
+    await shot("21-wiki-tree");
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -458,4 +490,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 12 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 13 ? 0 : 1);

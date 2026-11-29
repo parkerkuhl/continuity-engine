@@ -100,6 +100,8 @@ export interface Entity {
   facts: Fact[];
   /** Portrait or picture (SPEC "Images"), set from the web app only. */
   image: ImageRef | null;
+  /** The page this one sits inside (a tavern in a city): same world, a world page's parent is a world page, no loops. */
+  parentId: string | null;
 }
 
 /** An entity with its sections (world sections, plus the campaign's own when asked for a campaign). */
@@ -158,9 +160,10 @@ export interface NewEntity {
   status?: PageStatus; // defaults to confirmed
   sections?: NewSection[];
   facts?: Fact[];
+  parentId?: string | null;
 }
 
-export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts" | "image">>;
+export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts" | "image" | "parentId">>;
 export type SectionPatch = Partial<Pick<Section, "heading" | "bodyMd" | "visibility" | "order" | "lockedByUser">>;
 export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime" | "cover">>;
 
@@ -422,5 +425,14 @@ export class StorageError extends Error {
   ) {
     super(message);
     this.name = "StorageError";
+  }
+}
+
+/** Where a parent page may be (SPEC "Parents and facts"): the same world, not the page itself; a world page's parent is a world page; a campaign page's parent is a world page or one of its campaign's. */
+export function parentRule(child: Pick<Entity, "id" | "worldId" | "campaignId">, parent: Pick<Entity, "id" | "worldId" | "campaignId" | "name">): void {
+  if (parent.id === child.id) throw new StorageError("invalid", "a page can't sit inside itself");
+  if (parent.worldId !== child.worldId) throw new StorageError("invalid", `${parent.name} is in another world`);
+  if (parent.campaignId && parent.campaignId !== child.campaignId) {
+    throw new StorageError("invalid", child.campaignId ? `${parent.name} belongs to another campaign` : `${parent.name} exists only in one campaign, so a world page can't sit inside it`);
   }
 }

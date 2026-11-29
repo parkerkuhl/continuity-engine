@@ -147,6 +147,7 @@ function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
   const openFacts = ctx.facts.filter((f) => !f.secret);
   const secretFacts = ctx.facts.filter((f) => f.secret);
   if (openFacts.length) open.push(`Quick facts: ${openFacts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
+  if (ctx.parents.length) open.push(`Inside: ${ctx.parents.map((p) => p.name).join(" › ")}`);
   if (e.image) open.push(IMAGE_NOTE);
   if (secretFacts.length) {
     secret.push(`### ${e.name}: quick facts the PC doesn't know`, ...secretFacts.map((f) => `- ${f.label}: ${f.text}${f.knowers.length ? ` (known to ${f.knowers.join(", ")})` : ""}`));
@@ -190,6 +191,7 @@ export function renderEntity(page: EntityPage, ctx: EntityContext, view: "gm" | 
     const lines = [`# ${page.name} (${page.type})`];
     const facts = ctx.facts.filter((f) => !f.secret);
     if (facts.length) lines.push(`Quick facts: ${facts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
+    if (ctx.parents.length) lines.push(`Inside: ${ctx.parents.map((p) => p.name).join(" › ")}`);
     if (page.image) lines.push(IMAGE_NOTE);
     if (page.summary) lines.push(page.summary);
     for (const s of page.sections.filter((s) => s.visibility === "public" || pcKnows.has(s.id))) lines.push("", `## ${s.heading}`, s.bodyMd);

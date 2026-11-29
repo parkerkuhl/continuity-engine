@@ -14,6 +14,7 @@ import { ApproveButton, Knows, RejectButton, Severity, StatusPill, TagChips, cha
 import { PcSheetBody, text } from "./pc-sheet";
 import { QuickFacts } from "./quick-facts";
 import { ImageCard } from "./image-card";
+import { PagePlace } from "./page-place";
 import { UpdateItem } from "./update-item";
 import { VisibilityButton } from "./visibility-button";
 import { SourcePill, TYPE_LABEL, TYPE_PLURAL } from "./wiki-browser";
@@ -327,7 +328,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
 
   return (
     <>
-      <div className="text-[13px] text-faint">
+      <nav aria-label="Breadcrumb" className="text-[13px] text-faint">
         <Link href={wiki} className="link">
           Wiki
         </Link>{" "}
@@ -335,8 +336,17 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
         <Link href={`${wiki}?type=${page.type}`} className="link">
           {TYPE_PLURAL[page.type]}
         </Link>{" "}
-        / {page.name}
-      </div>
+        /{" "}
+        {[...view.parents].reverse().map((p) => (
+          <span key={p.id}>
+            <Link href={`${base}/e/${p.slug}`} className="link">
+              {p.name}
+            </Link>{" "}
+            /{" "}
+          </span>
+        ))}
+        {page.name}
+      </nav>
 
       <div className="flex flex-wrap items-end gap-4">
         <div className="flex flex-[1_1_420px] flex-col gap-2.5">
@@ -537,6 +547,16 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
               <ImageCard image={page.image} target={{ entityId: page.id }} path={path} name={page.name} kind="image" />
               {toPcSection && toPc && sectionCard(toPcSection, null, true)}
               <QuickFacts scope={scope} entityId={page.id} path={path} facts={view.facts} pages={links} />
+              <PagePlace
+                entityId={page.id}
+                campaignId={campaignId}
+                path={path}
+                base={base}
+                name={page.name}
+                parent={view.parents[0] ?? null}
+                children={view.children}
+                pages={links.filter((l) => l.slug !== page.slug)}
+              />
               {scope.campaign && (
                 <section className="card-sm flex flex-col gap-2.5">
                   <h2 className="text-[15px] font-semibold">Appearances</h2>
