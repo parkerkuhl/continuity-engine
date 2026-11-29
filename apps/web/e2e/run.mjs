@@ -356,6 +356,31 @@ try {
     await shot("14-entity-to-the-pc");
   });
 
+  await check("Gap list Phase 1: Cast, Story so far, hover cards, Mentioned in and the world home", async () => {
+    await page.goto(`${C}/cast`);
+    const met = page.getByRole("region", { name: "Met" });
+    expect((await met.innerText()).includes("Rickard Snow"), "the Cast page doesn't list Rickard as met");
+    expect(!(await met.innerText()).includes("Marro"), "the Cast page lists the PC");
+    expect((await met.innerText()).includes("limps"), "the Cast page doesn't show Rickard's latest status");
+    await shot("15-cast");
+    await page.goto(`${C}/story`);
+    expect((await text()).includes("A night watch on the walls"), "Story so far is missing the logged scene");
+    await page.getByRole("button", { name: "Print or save as PDF" }).waitFor();
+    await shot("16-story");
+    await page.goto(`${C}/e/rickard-snow`);
+    const link = page.locator("main .prose-page a", { hasText: "Golden Company" }).first();
+    await link.hover();
+    const card = page.locator(".hovercard-wrap:hover .hovercard");
+    await card.waitFor({ state: "visible" });
+    expect((await card.innerText()).includes("largest sellsword company"), "the hover card doesn't show the summary line");
+    await shot("17-hover-card");
+    await page.goto(`${C}/e/volantis`);
+    expect((await page.getByRole("region", { name: "Mentioned in" }).innerText()).includes("Rickard Snow"), "Volantis isn't mentioned in Rickard's page");
+    await page.goto(`${BASE}/w/${worldId}`);
+    const home = await page.getByRole("region", { name: "World home" }).innerText();
+    expect(home.includes("Run 1") && /2 characters/.test(home), `the world home is missing campaigns or counts: ${home}`);
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -375,4 +400,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 9 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 10 ? 0 : 1);

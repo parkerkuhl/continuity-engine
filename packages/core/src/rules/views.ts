@@ -7,6 +7,7 @@
  */
 import type { Campaign, Chapter, Entity, GmNote, PcSheet, Ruling, Scene, Section, Thread, TimelineEntry, Update, Version, VoiceAnchor, World } from "../storage/types";
 import { slugify } from "../slug";
+import { mentions } from "../autolink";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type RulesEngine } from "./engine";
 
@@ -194,7 +195,35 @@ export interface CampaignTimeline {
   latest: { chapter: number; number: number; id: string } | null;
 }
 
+/** One row of the Cast page: a character the PC has met (or has a To the PC label for), with play's latest on them. */
+export interface CastRow {
+  entity: Pick<Entity, "id" | "slug" | "name" | "summary">;
+  toPc: string | null;
+  /** Logged scenes this character was present in (with the PC, when the campaign has one). */
+  scenes: number;
+  firstSeen: { chapter: number; number: number } | null;
+  lastSeen: { chapter: number; number: number } | null;
+  /** The newest status-change or death update about them the view may show. */
+  latestStatus: Pick<Update, "id" | "type" | "bodyMd" | "chapter"> | null;
+}
 
+/** The top of a world's wiki (SPEC "World home"). */
+export interface WorldHome {
+  world: World;
+  asOf: string | null;
+  counts: { type: Entity["type"]; n: number }[];
+  campaigns: Campaign[];
+  /** The last few timeline entries the view may show, oldest first. */
+  latestEntries: TimelineEntry[];
+  proposedPages: number;
+}
+
+/** A page that names another page in text the view may show. */
+export interface Mention {
+  entity: Pick<Entity, "id" | "slug" | "name" | "type">;
+  /** Where on that page: "Current state" for the summary, else the section heading. */
+  where: string;
+}
 
 export const TYPE_ORDER: Entity["type"][] = ["character", "place", "faction", "item", "event", "concept", "rule"];
 
@@ -670,6 +699,95 @@ export class WebViews {
     }
     const lastLogged = [...scenes].reverse().find((s) => s.loggedAt);
     return { world, chapters: out, hiddenUpdates: hidden, latest: lastLogged ? { chapter: lastLogged.chapter, number: lastLogged.number, id: lastLogged.id } : null };
+  }
+
+  /**
+   * The Cast page (SPEC "Cast"): characters seen in logged scenes, with the PC when the campaign has one, plus
+   * characters with a To the PC label not seen yet. Most recently seen first. The player view applies to labels
+   * and status updates; a character the PC never met (and has no visible label for) is left out of it.
+   */
+  async cast(scope: Scope): Promise<{ met: CastRow[]; notSeen: CastRow[] } | null> {
+    const c = scope.campaign;
+    if (!c) return null;
+    const pcId = scope.pc?.id ?? null;
+    const scenes = (await this.storage.listScenes(c.id)).filter((sc) => sc.loggedAt && (!pcId || sc.presentEntityIds.includes(pcId))).sort((a, b) => a.chapter - b.chapter || a.number - b.number);
+    const seen = new Map<string, { scenes: number; first: Scene; last: Scene }>();
+    for (const sc of scenes)
+      for (const id of sc.presentEntityIds) {
+        if (id === pcId) continue;
+        const cur = seen.get(id);
+        seen.set(id, cur ? { scenes: cur.scenes + 1, first: cur.first, last: sc } : { scenes: 1, first: sc, last: sc });
+      }
+    const live = (u: Update) => u.status === "proposed" || u.status === "confirmed";
+    const status = (await this.visibleUpdates(scope, (await this.storage.listUpdates(c.id)).filter((u) => live(u) && (u.type === "status-change" || u.type === "death")))).shown;
+    const met: CastRow[] = [];
+    const notSeen: CastRow[] = [];
+    for (const e of await this.storage.listEntities(c.worldId, { campaignId: c.id })) {
+      if (e.type !== "character" || e.id === pcId || e.status === "rejected") continue;
+      const s = seen.get(e.id);
+      const toPc = await this.toPc(scope, e);
+      if (!s && !toPc) continue;
+      const latest = [...status].reverse().find((u) => u.entityIds.includes(e.id)) ?? null;
+      const row: CastRow = {
+        entity: { id: e.id, slug: e.slug, name: e.name, summary: e.summary },
+        toPc,
+        scenes: s?.scenes ?? 0,
+        firstSeen: s ? { chapter: s.first.chapter, number: s.first.number } : null,
+        lastSeen: s ? { chapter: s.last.chapter, number: s.last.number } : null,
+        latestStatus: latest && { id: latest.id, type: latest.type, bodyMd: latest.bodyMd, chapter: latest.chapter },
+      };
+      (s ? met : notSeen).push(row);
+    }
+    met.sort((a, b) => b.lastSeen!.chapter - a.lastSeen!.chapter || b.lastSeen!.number - a.lastSeen!.number || a.entity.name.localeCompare(b.entity.name));
+    notSeen.sort((a, b) => a.entity.name.localeCompare(b.entity.name));
+    return { met, notSeen };
+  }
+
+  /**
+   * Pages that name this one (SPEC "Entity page", "Mentioned in"): in their summary or in a section the view may
+   * show, by name, alias or [[link]]. One row per page, first place it is named.
+   */
+  async mentionedIn(scope: Scope, e: Entity): Promise<Mention[]> {
+    const names = [e.name, ...e.aliases].filter((n) => n.trim().length >= 3);
+    const campaignId = scope.campaign?.id ?? null;
+    // The search index (name, aliases, summary and every section body, prefix match) narrows the pages to read:
+    // any page that names this one is a hit for that name, so only hits are opened.
+    const candidates = new Map<string, Entity>();
+    for (const n of names) for (const h of await this.storage.search(scope.world.id, n, { campaignId, limit: 10_000 })) candidates.set(h.entity.id, h.entity);
+    const out: Mention[] = [];
+    for (const other of candidates.values()) {
+      if (other.id === e.id || other.status === "rejected") continue;
+      const page = await this.storage.getPage(other.id, { campaignId });
+      if (!page) continue;
+      const ref = { id: other.id, slug: other.slug, name: other.name, type: other.type };
+      if (mentions(page.summary, names)) {
+        out.push({ entity: ref, where: "Current state" });
+        continue;
+      }
+      for (const sec of page.sections) {
+        if (!mentions(sec.bodyMd, names)) continue;
+        if (!scope.spoilers && sec.visibility === "secret" && !(await this.pcKnows(scope, "section", sec.id))) continue;
+        out.push({ entity: ref, where: sec.heading });
+        break;
+      }
+    }
+    return out.sort((a, b) => TYPE_ORDER.indexOf(a.entity.type) - TYPE_ORDER.indexOf(b.entity.type) || a.entity.name.localeCompare(b.entity.name));
+  }
+
+  /** The top of a world's wiki (SPEC "World home"). Campaign-only pages are not counted. */
+  async worldHome(scope: Scope): Promise<WorldHome> {
+    const pages = await this.storage.listEntities(scope.world.id);
+    const counts = TYPE_ORDER.map((type) => ({ type, n: pages.filter((p) => p.type === type).length })).filter((x) => x.n);
+    const timeline = await this.worldTimeline(scope);
+    const row = (await this.engine.listWorlds()).find((r) => r.world.id === scope.world.id);
+    return {
+      world: scope.world,
+      asOf: scope.world.asOfStoryTime ?? null,
+      counts,
+      campaigns: row?.campaigns ?? [],
+      latestEntries: timeline.entries.slice(-3).map((t) => t.entry),
+      proposedPages: pages.filter((p) => p.status === "proposed").length,
+    };
   }
 
   /** GM notes are visible only with spoilers on. */

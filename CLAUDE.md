@@ -134,6 +134,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **To the PC label (added after the M8 build with Parker's OK, SPEC updated):** each character other than the PC has a campaign section `to-the-pc` (`TO_PC_KEY` in `engine.ts`), such as "Older brother". `edit_entity` always writes it in the campaign layer, even on a world character. `WebViews.wiki` rows carry `toPc` (player view applies); wiki cards show it as a chip and the character page under the name, with a "To the PC" outline slot first. `open_campaign` returns `missingToPc` so the GM backfills labels (`prompts/30-play.md`).
 
+- **Gap list Phase 1 (2026-11-29, Parker approved the gap list plan and its SPEC changes for phases 2 to 6):** read views from stored data, player view applied. `WebViews.cast` (`/c/[id]/cast`: characters met in logged scenes with the PC, most recent first, then labelled characters not seen yet), `WebViews.mentionedIn` (entity page aside; `mentions` in `@continuity/core/autolink`: whole words or `[[links]]`, outside code), `WebViews.worldHome` (cards at the top of `/w/[id]`), Story so far (`/c/[id]/story`, from `campaignTimeline`, print stylesheet in `globals.css`), and CSS-only hover cards on page links (`HoverLink` in `components/markdown.tsx`, targets from `pageLinks` in `lib/server.ts`). SPEC.md now also describes phases 2 to 6 (quests, quick facts, images, nested pages, glossary and importers); those aren't built yet.
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres

@@ -64,14 +64,14 @@ Two layers: **world** rows hold shared canon; **campaign** rows hold one playthr
 | --- | --- | --- |
 | `users` | id, name | One row for now |
 | `permissions` | subject\_type (world, campaign), subject\_id, user\_id, role (owner, editor, player, viewer) | Only `owner` is used in the MVP |
-| `worlds` | id, owner\_id, name, pitch, depth (compact, full), default\_approval\_mode, as\_of\_story\_time | `as_of_story_time` is the moment the world's pages describe; new campaigns start from it |
+| `worlds` | id, owner\_id, name, pitch, depth (compact, full), default\_approval\_mode, as\_of\_story\_time, cover | `as_of_story_time` is the moment the world's pages describe; new campaigns start from it. `cover`: an image (see Images) |
 | `campaigns` | id, world\_id, owner\_id, name, settings (JSON: genre, tone, difficulty, length, pacing, dice, turn length, content lines and veils), approval\_mode, severity\_policy, as\_of\_story\_time, current\_chapter, spoilers\_on, last\_session\_at | Settings mirror the GM prompt's intake answers |
-| `entities` | id, world\_id, campaign\_id (null = world canon), type, slug, name, aliases\[\], source (canon, ruling, invention, unverified), summary, status (proposed, confirmed, rejected) | `type`: character, place, faction, item, event, concept, rule. `summary` = the short current-state block the AI reads first. `status`: a page the AI drafts follows the approval mode (see Approval modes); rejected pages stay as records but drop out of lookups, search and context |
+| `entities` | id, world\_id, campaign\_id (null = world canon), type, slug, name, aliases\[\], source (canon, ruling, invention, unverified), summary, status (proposed, confirmed, rejected), parent\_id, facts (JSON), image | `type`: character, place, faction, item, event, concept, rule. `summary` = the short current-state block the AI reads first. `status`: a page the AI drafts follows the approval mode (see Approval modes); rejected pages stay as records but drop out of lookups, search and context. `parent_id`: the page this one sits inside (a tavern in a city, a guild in a faction), same world, never a loop. `facts`: quick facts (see Quick facts). `image`: a portrait or picture (see Images) |
 | `sections` | id, entity\_id, campaign\_id (null = world), key, heading, body\_md, visibility (public, secret), order, locked\_by\_user | A campaign section with the same `key` overrides the world section in that campaign |
 | `updates` | id, campaign\_id, seq, entity\_ids\[\], tags\[\], type, severity (minor, major), status (proposed, confirmed, rejected, retconned, superseded), story\_time, chapter, scene\_id, body\_md, supersedes\_id, author (ai, user) | The tagged log entries written after scenes |
-| `knowledge` | holder\_entity\_id, target\_type (update, section), target\_id | Who knows what. Drives the player-view filter |
+| `knowledge` | holder\_entity\_id, target\_type (update, section, fact), target\_id | Who knows what. Drives the player-view filter |
 | `rulings` | id, world\_id, campaign\_id, text (verbatim), origin (in\_play, user\_edit), created\_at | Highest precedence |
-| `threads` | id, campaign\_id, title, body\_md, state (open, resolved), tags\[\], opened\_chapter, resolved\_chapter | Plot threads, promises, debts, planted details |
+| `threads` | id, campaign\_id, parent\_id, title, body\_md, state (open, resolved), tags\[\], opened\_chapter, resolved\_chapter | Plot threads, promises, debts, planted details. `parent_id` nests a thread (a quest) under a larger arc |
 | `chapters` | id, campaign\_id, number, title, summary\_md, closed\_at |  |
 | `scenes` | id, campaign\_id, chapter, number, place\_entity\_id, present\_entity\_ids\[\], summary\_md, started\_at, logged\_at | `logged_at` null = scene never logged |
 | `gm_notes` | id, campaign\_id, kind (design, clock, twist, ending, setup, motif), key, body\_md, data (JSON) | Clocks store `{step, steps, advances_on}`. Hidden unless spoilers are on |
@@ -82,6 +82,10 @@ Two layers: **world** rows hold shared canon; **campaign** rows hold one playthr
 | `versions` | id, object\_type, object\_id, before, after, author (ai, user), edit\_kind (retcon, forward, null), reason, created\_at | Written on every change. Powers undo, history and the change feed |
 
 Indexes: `entities(world_id, slug)` unique; `entities.aliases` searchable (SQLite FTS5 over name, aliases, summary and section bodies).
+
+**Quick facts** (added with Parker's OK, 2026-11-29). `entities.facts` holds a few structured fields per type, checked against a fixed field list per type: a character has age, home (a page), faction (a page), status (alive, dead, missing, unknown) and stance to the PC (ally, rival, neutral); a place has region (a page), ruler (a page) and population; a faction has leader (a page) and base (a page); an item has holder (a page); an event has when and where (a page). A fact that names a page stores the page id. Facts follow the two layers: a campaign value overrides the world value for that campaign. A fact can be secret, with knowers in `knowledge` (target type `fact`), and shows in the player view only once the PC knows it.
+
+**Images** (added with Parker's OK, 2026-11-29). A page's `image` and a world's `cover` each hold a stored file key, alt text and who uploaded it. Files live behind a file store interface: Supabase Storage on the hosted app, a folder next to the SQLite file locally. PNG, JPEG or WebP up to 2 MB, resized on upload. Images are added, replaced and removed from the web app only, each change writing a `versions` row. Claude never sees images; what it reads only says a page has one.
 
 ## Page format and export layout
 
@@ -106,7 +110,7 @@ campaigns/<campaign-slug>/
   gm/                     design, clocks, twists (spoiler-gated)
 ```
 
-An entity page has front matter for structured fields and `##` sections for prose. Sections marked `secret` are hidden in player view.
+An entity page has front matter for structured fields and `##` sections for prose. Sections marked `secret` are hidden in player view. Front matter also carries `parent` (a slug), `facts` (secret facts listed with their knowers) and `image` (a path under the world's `images/` folder, which the export writes). In `threads.md`, a thread's heading fields carry its `parent`.
 
 ```markdown
 ---
@@ -163,8 +167,8 @@ Few, chunky tools, so a turn costs one or two calls. Every tool returns compact 
 | `list_worlds` | none | Worlds and their campaigns |  |
 | `create_world` | name, pitch, depth, approval\_mode, as\_of? | World id, empty load guide | Asks nothing itself; the prompt runs the interview |
 | `update_world` | world\_id, name?, pitch?, approval\_mode?, as\_of? | The stored world | Merges into what is stored. For the as-of moment (interview step 9) and later changes to the world's own fields |
-| `create_entity` | world\_id, campaign\_id?, type, name, aliases, source, sections\[\] | The stored page and its status | Rejects if the name or an alias matches an existing entity; returns the match instead. The page is `proposed` unless its layer's approval mode is autopilot |
-| `edit_entity` | entity\_id, campaign\_id or world\_id, section edits, summary?, source?, knows? | The stored page | Refused on sections locked by the user. During play, `knows` lists the characters who know the new text; when the PC isn't among them, a public section's change is stored as a campaign secret section `<key>-secret` with those characters as knowers (shown in the player view once `log_scene` `secrets_learned` names the PC), and a summary change is refused. During play, requires a read this session; while building a world (world\_id, no campaign open) it edits the world page, and a changed confirmed page goes back to `proposed` unless the mode is autopilot. `source` may be canon, invention or unverified (for instance, canon once the user confirms an unverified page), never ruling |
+| `create_entity` | world\_id, campaign\_id?, type, name, aliases, source, sections\[\], facts?, parent? | The stored page and its status | Rejects if the name or an alias matches an existing entity; returns the match instead. The page is `proposed` unless its layer's approval mode is autopilot |
+| `edit_entity` | entity\_id, campaign\_id or world\_id, section edits, summary?, source?, knows?, facts?, parent? | The stored page | Refused on sections locked by the user. `facts` merges into the page's quick facts (during play into the campaign layer; with `knows` and the PC not among them, a changed fact is stored as secret with those knowers); `parent` sets the page it sits inside. During play, `knows` lists the characters who know the new text; when the PC isn't among them, a public section's change is stored as a campaign secret section `<key>-secret` with those characters as knowers (shown in the player view once `log_scene` `secrets_learned` names the PC), and a summary change is refused. During play, requires a read this session; while building a world (world\_id, no campaign open) it edits the world page, and a changed confirmed page goes back to `proposed` unless the mode is autopilot. `source` may be canon, invention or unverified (for instance, canon once the user confirms an unverified page), never ruling |
 | `import_document` | world\_id, title, proposed entities\[\] (Claude's split of the file) | Import id, likely duplicates, disagreements with existing pages | Nothing is written until `confirm_import` |
 | `confirm_import` | import\_id, accepted items | Created entity ids |  |
 | `create_campaign` | world\_id, name, settings, approval\_mode, severity\_policy | Campaign id |  |
@@ -175,10 +179,10 @@ Few, chunky tools, so a turn costs one or two calls. Every tool returns compact 
 | Tool | Inputs | Returns | Rules |
 | --- | --- | --- | --- |
 | `open_campaign` | campaign\_id | Settings, as-of moment, approval mode, voice anchor, pinned context, PC sheet, current chapter, open threads, every ruling, this chapter's logged scenes, **changed since last session**, any unlogged scene, characters with no "To the PC" label yet | Opens a new session. Must be the first call of every chat |
-| `get_context` | campaign\_id, present\[\], place?, threads\[\]? | Summaries for each present entity and the place, latest confirmed and proposed updates for them, what each present character knows, related rulings, the voice block (the anchor's sample word for word, the avoid list and every voice ruling) | Logs each returned entity as read. Resolves aliases. The voice block is there so the GM checks its prose against the sample before every scene |
+| `get_context` | campaign\_id, present\[\], place?, threads\[\]? | Summaries for each present entity and the place, latest confirmed and proposed updates for them, what each present character knows, related rulings, the voice block (the anchor's sample word for word, the avoid list and every voice ruling), each entity's quick facts in one line (secret facts in the GM ONLY block), the place's parent chain (tavern, city, region), and glossary terms named in what it returns | Logs each returned entity as read. Resolves aliases. The voice block is there so the GM checks its prose against the sample before every scene |
 | `read_entity` | entity\_id or name | Full page (secret sections only if spoilers on, or always for the GM's own use, see Spoiler model) | Logs a read |
 | `search_wiki` | query, type? | Matching entities with one-line summaries | Full-text over names, aliases, summaries, sections |
-| `log_scene` | campaign\_id, summary, present\[\], place, updates\[\], thread\_changes\[\], pc\_changes?, secrets\_learned\[\]? | Stored scene, each update with its resulting status, any refusals, who now knows each learned secret, whether a voice audit is due | Main write path. Partial success allowed: each update is accepted or refused on its own. `secrets_learned` items (entity, section key, by\[\]) write `knowledge` rows for secret sections; the entity must have been read this session |
+| `log_scene` | campaign\_id, summary, present\[\], place, updates\[\], thread\_changes\[\] (each may name a `parent` thread), pc\_changes?, secrets\_learned\[\]? | Stored scene, each update with its resulting status, any refusals, who now knows each learned secret, whether a voice audit is due | Main write path. Partial success allowed: each update is accepted or refused on its own. `secrets_learned` items (entity, section key, by\[\]) write `knowledge` rows for secret sections; the entity must have been read this session |
 | `close_chapter` | campaign\_id, title, summary | A checklist: entities whose summaries need refreshing, clocks to advance, voice audit due | Claude then calls `edit_entity` and `gm_write` to work through it |
 | `record_ruling` | campaign\_id, text, kind (canon, voice, character\_inner\_life) | Stored ruling | Verbatim text. Top precedence |
 | `update_campaign` | campaign\_id, settings?, as\_of?, pc\_sheet? | Stored settings and PC sheet | Merges into what is stored. For the PC sheet at character creation, the as-of moment, and `(OOC) settings` changes; sheet changes during a scene go in `log_scene` |
@@ -210,6 +214,8 @@ A page the AI creates follows the same modes: it is stored with status `proposed
 
 The AI sets severity on each update. The server forces `major` for these types: death, knowledge (a secret spreading), faction-shift, world-rule.
 
+**Parents and facts.** A page's parent must be in the same world and may not make a loop. A quick fact must be one of its type's fields, and a fact that names a page must resolve to one. A thread's parent must be a thread in the same campaign, with no loop.
+
 **User locks.** Any section or field the user edits gets `locked_by_user`. AI writes to it are refused; the AI may instead log an update proposing a change, which the user sees next to the locked text.
 
 **Conflicts.** A proposed update that contradicts a confirmed fact or a ruling isn't merged. It's parked with status `proposed` and a `conflicts_with` link, and shows at the top of the review queue. For the MVP, "contradicts" means it supersedes or edits something user-locked or confirmed and of `major` severity. Semantic contradiction detection is out of scope.
@@ -238,7 +244,7 @@ Worldbuilding happens in the Claude chat, driven by the worldbuilding prompt mod
 8. Key figures → `characters/*`
 9. The as-of moment → stored on the world (`update_world`) as the default starting point
 
-**B. Import.** The user drops files into the Claude chat. Claude reads each one, splits it into proposed entities (names, aliases, sections), and calls `import_document` with that split. The server never calls a model itself in the MVP: it checks the split against the wiki and returns likely duplicates and fields where the file disagrees with existing pages. Claude adds the gaps it noticed, shows the user the summary, and `confirm_import` writes only what they accept. Imported material gets `source: canon`.
+**B. Import.** The user drops files into the Claude chat. Claude reads each one, splits it into proposed entities (names, aliases, sections), and calls `import_document` with that split. The server never calls a model itself in the MVP: it checks the split against the wiki and returns likely duplicates and fields where the file disagrees with existing pages. Claude adds the gaps it noticed, shows the user the summary, and `confirm_import` writes only what they accept. Imported material gets `source: canon`. The web app also takes a World Anvil, LegendKeeper or Kanka export, or an Obsidian folder, and converts it into the world Markdown format; the result runs through the same checks and page approval before anything is written.
 
 **C. Established universe.** For a published setting, Claude may draft skeleton pages from its own knowledge, but each is stored with `source: unverified`. Unverified pages are usable in play and always labeled in context. The user upgrades them to canon as they check them, or Claude does so after the user confirms a fact.
 
@@ -301,12 +307,17 @@ A local Next.js app reading the same SQLite file as the MCP server, through the 
 | Screen | What it does |
 | --- | --- |
 | Home | Worlds and their campaigns; create, export or import |
-| Wiki browser | Entities grouped by type, full-text search, filter by source (canon, ruling, invention, unverified). In a campaign, each character card shows its "To the PC" label (who they are to the player character, such as "Older brother") |
-| Entity page | A character's "To the PC" label under the name (the campaign section `to-the-pc`, written by the GM, editable and lockable like any section, hidden in the player view if it is secret and the PC doesn't know it), sections with inline editing, lock icons on user-edited sections, public/secret toggle per section, aliases, the updates that touch this entity, version history with restore |
+| World home | The top of a world's wiki: cover image, pitch, as-of moment, page counts by type, campaigns and the latest timeline entries |
+| Wiki browser | Entities grouped by type (cards, list, or a tree by parent page), full-text search, filter by source (canon, ruling, invention, unverified). In a campaign, each character card shows its "To the PC" label (who they are to the player character, such as "Older brother") |
+| Entity page | A character's "To the PC" label under the name (the campaign section `to-the-pc`, written by the GM, editable and lockable like any section, hidden in the player view if it is secret and the PC doesn't know it), sections with inline editing, lock icons on user-edited sections, public/secret toggle per section, aliases, the updates that touch this entity, version history with restore. Also: the page's image, breadcrumbs up its parent pages, a quick facts sidebar, a "Mentioned in" list of pages that name it, and a hover card on every linked name (type, summary, To the PC label; player view applied) |
 | Edit confirm | On saving a fact change: "Retcon (always true)" or "Change from now on" |
 | Review queue | Proposed updates, conflicts pinned on top; approve, edit, reject each; bulk-approve all minor updates. Pages the AI drafted, approve or reject each (a world has its own queue for Phase 0) |
 | Campaign dashboard | Settings, approval mode and severity policy, spoiler toggle, PC sheet, open threads, chapter summaries, rulings, and a Voice section where the user reads and edits the voice anchor (sample, profile, interior level, avoid list; voice rulings listed) |
 | GM notes | Story design, clocks and twists, visible only with spoilers on |
+| Cast | Characters the PC has met: To the PC label, faction, stance and status from quick facts, the latest status change, last scene seen and scene count; player view applied |
+| Story so far | Chapter and scene summaries in order, readable and printable |
+| Quests | Threads as a tree by parent, with linked pages, the chapter each opened, and the scenes that changed it |
+| Glossary | A world's glossary terms A to Z, with search |
 
 The spoiler toggle sits in the top bar on every campaign screen and defaults to off. Styling: a plain, readable layout is enough for the MVP; Tailwind with a reading-friendly serif for page bodies.
 
