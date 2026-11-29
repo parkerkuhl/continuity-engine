@@ -289,6 +289,43 @@ body {
   .prose-page a {
     @apply text-accent hover:text-accent-hover;
   }
+  /* Hover cards on page links (gap list Phase 1). CSS only: shown on hover or keyboard focus. */
+  .hovercard-wrap {
+    @apply relative inline;
+  }
+  .hovercard {
+    @apply invisible absolute top-full left-0 z-40 mt-1 flex w-72 max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-surface px-3.5 py-2.5 font-sans text-[13px] leading-snug text-ink not-italic opacity-0 shadow-lg transition-opacity delay-150;
+  }
+  .hovercard-wrap:hover > .hovercard,
+  .hovercard-wrap:focus-within > .hovercard {
+    @apply visible opacity-100;
+  }
+  .hovercard-head {
+    @apply flex items-baseline justify-between gap-2;
+  }
+  .hovercard-type {
+    @apply text-[11px] font-semibold tracking-[0.6px] text-faint uppercase;
+  }
+  .hovercard-pc {
+    @apply text-accent-ink;
+  }
+  .hovercard-line {
+    @apply text-muted;
+  }
+}
+
+/* Story so far prints as a plain document: no app chrome. */
+@media print {
+  aside,
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
 }
 
 /* Anchor targets (section menu, sidebar links) stop below the sticky top bar. */

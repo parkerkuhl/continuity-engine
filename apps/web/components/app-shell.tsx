@@ -67,7 +67,9 @@ async function Sidebar({ scope }: { scope?: Scope }) {
           Review queue
           <Badge n={waiting} conflict={queue.items.some((i) => !!i.update.conflictsWith)} />
         </NavLink>
+        <NavLink href={`${base}/cast`}>Cast</NavLink>
         <NavLink href={`${base}/timeline`}>Timeline</NavLink>
+        <NavLink href={`${base}/story`}>Story so far</NavLink>
         <NavLink href={`${base}#threads`}>
           Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
         </NavLink>

@@ -4,7 +4,7 @@ import { entriesFromTimelinePage, moveTimelineEntry, removeTimelineEntry, restor
 import { ActionForm } from "./action-form";
 import { LockIcon } from "./icons";
 import { Markdown } from "./markdown";
-import { basePath, wikiView } from "@/lib/server";
+import { basePath, pageLinks } from "@/lib/server";
 
 type Entry = WorldTimeline["entries"][number];
 
@@ -86,7 +86,7 @@ function MoveButton({ scope, path, entry, after, label }: { scope: Scope; path: 
  */
 export async function HistoryList({ scope, tl, path, editable = true }: { scope: Scope; tl: WorldTimeline; path: string; editable?: boolean }) {
   const base = basePath(scope);
-  const links = (await wikiView(scope)).flatMap((g) => g.entities.map(({ entity: e }) => ({ href: `${base}/e/${e.slug}`, name: e.name, aliases: e.aliases, slug: e.slug })));
+  const links = await pageLinks(scope);
   const entries = tl.entries;
   return (
     <div className="flex flex-col gap-4">

@@ -126,3 +126,13 @@ export const pageChanges = cache(async (scope: Scope) => {
   const kept = (jar.get(keptCookie(scope.campaign.id))?.value ?? "").split(",").filter(Boolean);
   return (await app()).views.pageChanges(scope, { since, kept });
 });
+
+/** A page that Markdown may link to, with what its hover card shows (gap list Phase 1). Player view applies. */
+export type PageLink = { href: string; name: string; aliases: string[]; slug: string; type: string; toPc: string | null; line: string };
+
+/** Every page this scope's screens may link to, built once per request from the wiki view. */
+export const pageLinks = cache(async (scope: Scope): Promise<PageLink[]> =>
+  (await wikiView(scope)).flatMap((g) =>
+    g.entities.map(({ entity: e, toPc, line }) => ({ href: `${basePath(scope)}/e/${e.slug}`, name: e.name, aliases: e.aliases, slug: e.slug, type: e.type, toPc, line })),
+  ),
+);

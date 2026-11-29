@@ -70,3 +70,26 @@ export function autolink(md: string, targets: LinkTarget[], opts: { self?: strin
     })
     .join("\n");
 }
+
+/**
+ * Whether Markdown names a page: `[[Name]]` (or `[[Name|text]]`) for one of `names`, or a plain mention of one
+ * of them (3+ characters, whole words, any case), outside code. The same rules `autolink` links by.
+ */
+export function mentions(md: string, names: string[]): boolean {
+  const keys = names.map((n) => n.trim()).filter((n) => n.length >= 3);
+  if (!keys.length || !md) return false;
+  const lower = new Set(keys.map((k) => k.toLowerCase()));
+  const plain = new RegExp(`(?<![\\p{L}\\p{N}])(${keys.map(escapeRe).join("|")})(?![\\p{L}\\p{N}])`, "iu");
+  let inFence = false;
+  for (const line of md.split("\n")) {
+    if (FENCE.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || /^( {4}|\t)/.test(line)) continue;
+    const text = line.replace(/`+[^`]*`+/g, " ");
+    for (const m of text.matchAll(/\[\[([^\]|\n]+)(?:\|[^\]\n]+)?\]\]/g)) if (lower.has(m[1]!.trim().toLowerCase())) return true;
+    if (plain.test(text.replace(/\[\[[^\]\n]*\]\]/g, " "))) return true;
+  }
+  return false;
+}

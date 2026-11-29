@@ -1,4 +1,5 @@
 import { WikiBrowser, WikiHeader } from "@/components/wiki-browser";
+import { WorldHome } from "@/components/world-home";
 import { scopeTitle, worldScope } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,7 @@ export default async function WorldWiki({ params, searchParams }: { params: Prom
   return (
     <>
       <WikiHeader scope={scope} title={scope.world.name} />
+      {!q && !type && !source && <WorldHome scope={scope} />}
       <WikiBrowser scope={scope} {...(q && { query: q })} {...(source && { source })} {...(type && { type })} {...(view && { view })} />
     </>
   );

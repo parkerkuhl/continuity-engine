@@ -4,7 +4,7 @@ import { findToPcSection, toPcLabel, type Provenance, type Scope, type Version }
 import { redirect } from "next/navigation";
 import { addSection, approvePage, editAliases, editSection, editSummary, markCanon, rejectPage, restoreVersion } from "@/app/actions";
 import { ago, sceneLabel } from "@/lib/format";
-import { app, basePath, pageChanges, wikiView } from "@/lib/server";
+import { app, basePath, pageChanges, pageLinks } from "@/lib/server";
 import { ActionForm } from "./action-form";
 import { LockIcon } from "./icons";
 import { Markdown } from "./markdown";
@@ -86,7 +86,9 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
   const { page } = view;
   const unreviewed = (await pageChanges(scope)).filter((c) => c.entity.id === page.id);
   // Pages this screen may show, for links from names in the text (UX review #14).
-  const links = (await wikiView(scope)).flatMap((g) => g.entities.map(({ entity: e }) => ({ href: `${basePath(scope)}/e/${e.slug}`, name: e.name, aliases: e.aliases, slug: e.slug })));
+  const links = await pageLinks(scope);
+  // Gap list Phase 1: other pages that name this one in text the view may show.
+  const mentioned = await (await app()).views.mentionedIn(scope, page);
   const unreviewedSections = new Set(unreviewed.map((c) => c.sectionId));
   const base = basePath(scope);
   const wiki = scope.campaign ? `${base}/wiki` : base;
@@ -574,6 +576,23 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                   ))}
                 </section>
               )}
+              <section aria-label="Mentioned in" className="card-sm flex flex-col gap-2">
+                <h2 className="text-[15px] font-semibold">Mentioned in</h2>
+                {mentioned.length === 0 ? (
+                  <p className="text-[13px] text-faint">No other page names this one yet.</p>
+                ) : (
+                  <ul className="flex flex-col gap-1.5 text-[13px]">
+                    {mentioned.map((m) => (
+                      <li key={m.entity.id} className="flex flex-wrap items-baseline gap-x-1.5">
+                        <Link href={`${base}/e/${m.entity.slug}`} className="link font-semibold">
+                          {m.entity.name}
+                        </Link>
+                        <span className="text-faint">· {m.where}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </aside>
           </div>
         </>
