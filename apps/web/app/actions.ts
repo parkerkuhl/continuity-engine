@@ -3,7 +3,7 @@
  * Server actions. Each one calls RulesEngine (or WebViews) in packages/core and nothing else,
  * so every rule applies to the web app exactly as it does to Claude.
  */
-import { isCampaignExport, type StoredFile } from "@continuity/core";
+import { convertObsidian, isCampaignExport, isMarkdownFolder, type StoredFile } from "@continuity/core";
 import { unzipSync, strFromU8 } from "fflate";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -84,6 +84,15 @@ export async function importWorld(_: ActionState, f: FormData): Promise<ActionSt
     const c = await engine.importCampaign(files, { images });
     if (!c.ok) return fail(`Nothing was imported: ${c.refusal.message}`);
     redirect(`/c/${c.value.campaign.id}`);
+  }
+  // Gap list Phase 6: a folder of notes (Obsidian, or another tool's Markdown export) is converted first; its
+  // pages arrive as drafts for the world's review queue.
+  if (isMarkdownFolder([...files.keys()])) {
+    const zipName = file.name.replace(/\.zip$/i, "").trim();
+    const converted = convertObsidian(files, { worldName: str(f, "worldName")?.trim() || zipName });
+    const w = await engine.importWorld(converted.files);
+    if (!w.ok) return fail(`Nothing was imported: ${w.refusal.message}`);
+    redirect(`/w/${w.value.id}/review`);
   }
   const r = await engine.importWorld(files, images);
   if (!r.ok) return fail(`Nothing was imported: ${r.refusal.message}`);

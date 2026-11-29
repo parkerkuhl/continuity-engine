@@ -27,7 +27,7 @@ Ask for the depth: **compact** (one short page per step, enough to start playing
 | 4. History | The ages that matter, down to the present | one `write_timeline` entry per dated event, oldest first (`when` as the world counts time, a short `title`, detail in `body`, the pages it concerns in `entities`); optionally a concept named Timeline for how the world counts time and what each age felt like |
 | 5. Factions (3 to 8) | Aims, assets, enemies, leaders | one faction each |
 | 6. Magic or technology | What it does, what it costs, its limits | concept named Magic or Technology; each hard limit as its own rule |
-| 7. Culture | Slang, oaths, forms of address, customs | concept named Glossary (exported as `glossary.md`) |
+| 7. Culture | Slang, oaths, forms of address, customs | concept named Glossary (exported as `glossary.md`): one section per kind of word (Oaths, Forms of address, Slang), one line per term written `- **Term**: what it means and who says it` |
 | 8. Key figures | People the story will meet, with what they want | one character each |
 | 9. The as-of moment | When the story starts, and what is happening right then | `update_world` with `as_of` (new campaigns start there), plus a section "As of" on Overview describing that moment |
 
@@ -39,6 +39,7 @@ Writing pages:
 - **Sections** carry the detail. Use `###` or deeper inside a section body, never `##`.
 - **Secrets** (a hidden allegiance, a lie the world believes) go in sections with `visibility: "secret"`, so the player view hides them.
 - **Aliases:** add every name, title and nickname a character or place goes by, so later references resolve.
+- **Glossary terms** follow the `- **Term**: meaning` line format (or a `###` heading per term with its meaning below), so the Glossary screen lists them A to Z and `get_context` hands you the ones a scene names.
 - If `create_entity` refuses because the name or an alias already exists, it returns the match. Use or extend that page instead of creating a duplicate.
 
 ## B. Import

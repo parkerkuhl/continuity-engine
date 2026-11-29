@@ -471,6 +471,41 @@ try {
     await shot("21-wiki-tree");
   });
 
+  await check("Gap list Phase 6: the GM gets the glossary terms a scene names, the Glossary screen lists them, and an Obsidian vault imports as drafts", async () => {
+    const c = await claude();
+    const added = await c.call("edit_entity", { world_id: worldId, entity: "Glossary", sections: [{ key: "forms-of-address", heading: "Forms of address", body: "- **Triarch**: one of the three elected rulers of Volantis." }] });
+    await c.call("open_campaign", { campaign_id: campaignId });
+    const ctx = await c.call("get_context", { campaign_id: campaignId, present: ["Marro"], place: "Volantis" });
+    await c.close();
+    expect(!added.isError, `adding a glossary term failed: ${added.text}`);
+    expect(/## Glossary[^\n]*\n- \*\*Triarch\*\* \(Forms of address\): one of the three/.test(ctx.text), `get_context has no glossary block: ${ctx.text.replace(/\n/g, " | ").slice(0, 900)}`);
+    await page.goto(`${C}/glossary`);
+    const terms = await page.getByLabel("Glossary terms").innerText();
+    expect(terms.includes("By the Black Wall") && terms.includes("a Volantene oath"), `the Glossary screen doesn't list the term: ${terms}`);
+    await shot("22-glossary");
+    const { zipSync, strToU8 } = require("fflate");
+    const vault = zipSync({
+      "Lantern Coast/.obsidian/app.json": strToU8("{}"),
+      "Lantern Coast/Places/Saltmere/Saltmere.md": strToU8("---\ntags: [city]\n---\nA fishing city on stilts.\n\n## Districts\n- [[The Stilts]]"),
+      "Lantern Coast/Places/Saltmere/The Stilts.md": strToU8("The poorest district, home of [[Wren Hollis]]."),
+      "Lantern Coast/People/Wren Hollis.md": strToU8("A lamplighter with a smuggler's past.\n\n## Wants\nTo leave the coast."),
+    });
+    await page.goto(BASE);
+    await page.getByLabel("Export or notes .zip").setInputFiles({ name: "Lantern Coast.zip", mimeType: "application/zip", buffer: Buffer.from(vault) });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await page.waitForURL(/\/w\/[^/]+\/review/);
+    const queue = await page.locator("main").innerText();
+    expect(["Saltmere", "The Stilts", "Wren Hollis"].every((n) => queue.includes(n)), `the imported pages aren't in the review queue: ${queue.slice(0, 400)}`);
+    await shot("23-obsidian-import");
+    const wren = page.url().replace(/\/review.*$/, "/e/wren-hollis");
+    await page.goto(wren);
+    const crumbs = await page.getByRole("navigation", { name: "Breadcrumb" }).innerText();
+    expect(crumbs.includes("Characters"), `Wren isn't a character page: ${crumbs}`);
+    await page.goto(page.url().replace(/\/e\/wren-hollis$/, "/e/the-stilts"));
+    const stilts = await page.getByRole("navigation", { name: "Breadcrumb" }).innerText();
+    expect(stilts.includes("Saltmere"), `The Stilts isn't inside Saltmere: ${stilts}`);
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -490,4 +525,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 13 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 14 ? 0 : 1);

@@ -12,6 +12,7 @@ import { FACT_FIELDS, type FactField } from "../enums";
 import { describeFacts, type FactView } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type RulesEngine } from "./engine";
+import { GLOSSARY_SLUG, glossaryTerms, sortTerms, type GlossaryTerm } from "./glossary";
 
 export interface Scope {
   world: World;
@@ -125,6 +126,9 @@ export interface EntityView {
   parents: PageRef[];
   children: PageRef[];
 }
+
+/** A summary's first line as plain text: `[[Page|text]]` reads as text and `[[Page]]` as Page. */
+export const plainLine = (md: string) => (md.split("\n")[0] ?? "").replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, "$2").replace(/\[\[([^\]\n]+)\]\]/g, "$1").trim();
 
 export type PageRef = Pick<Entity, "id" | "slug" | "name" | "type" | "status">;
 const pageRef = (e: Entity): PageRef => ({ id: e.id, slug: e.slug, name: e.name, type: e.type, status: e.status });
@@ -271,7 +275,7 @@ export class WebViews {
     if (filter.query?.trim()) {
       rows = await this.engine.searchPages({ worldId: scope.world.id, campaignId, query: filter.query, view: scope.spoilers ? "gm" : "player" });
     } else {
-      rows = (await this.storage.listEntities(scope.world.id, { campaignId })).map((e) => ({ entity: e, line: e.summary.split("\n")[0] ?? "" }));
+      rows = (await this.storage.listEntities(scope.world.id, { campaignId })).map((e) => ({ entity: e, line: plainLine(e.summary) }));
     }
     if (filter.source) rows = rows.filter((r) => r.entity.source === filter.source);
     rows = rows.map((r) => ({ ...r, line: unescapeQuotes(r.line) }));
@@ -425,6 +429,24 @@ export class WebViews {
       .sort((a, b) => a.name.localeCompare(b.name))
       .map(pageRef);
     return { page: { ...page, sections }, summaryLatest, hiddenSections, updates, hiddenUpdates, history, profile, facts, parents, children };
+  }
+
+  /**
+   * The Glossary screen (SPEC "Web app screens"): the world's Glossary page terms A to Z, with this campaign's
+   * sections in a campaign. Player view: terms in secret sections show only once the PC knows the section.
+   */
+  async glossary(scope: Scope): Promise<{ page: PageRef | null; terms: GlossaryTerm[]; hidden: number }> {
+    const e = await this.storage.getEntityBySlug(scope.world.id, GLOSSARY_SLUG);
+    if (!e || e.status === "rejected" || (e.campaignId && e.campaignId !== scope.campaign?.id)) return { page: null, terms: [], hidden: 0 };
+    const page = (await this.storage.getPage(e.id, { campaignId: scope.campaign?.id ?? null }))!;
+    const shown = [];
+    for (const sec of page.sections) {
+      if (!scope.spoilers && sec.visibility === "secret" && !(await this.pcKnows(scope, "section", sec.id))) continue;
+      shown.push(sec);
+    }
+    const all = glossaryTerms(page.sections);
+    const terms = sortTerms(glossaryTerms(shown));
+    return { page: pageRef(e), terms, hidden: all.length - terms.length };
   }
 
   /** Finds the scene in play at a moment: the campaign's last scene started at or before it. */
@@ -598,7 +620,7 @@ export class WebViews {
       const page = await this.storage.getPage(entity.id, { campaignId: scope.campaign?.id ?? null });
       // The player view counts only public sections, so the count never hints that a page has a secret.
       const sections = (page?.sections ?? []).filter((s) => scope.spoilers || s.visibility === "public").length;
-      out.push({ entity, line: entity.summary.split("\n")[0]?.trim() ?? "", sections });
+      out.push({ entity, line: plainLine(entity.summary), sections });
     }
     return out;
   }
