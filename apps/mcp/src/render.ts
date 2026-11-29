@@ -131,6 +131,9 @@ function itemText(i: ContextItem): string {
   return updateLine(i.update, i.label);
 }
 
+/** Claude never sees images (SPEC "Images"); it only learns that the user gave the page one. */
+const IMAGE_NOTE = "Has an image (the user added it in the web app; you can't see it).";
+
 /** One entity's context. Secret items are returned separately for the GM ONLY block. */
 function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
   const e = ctx.entity;
@@ -144,6 +147,7 @@ function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
   const openFacts = ctx.facts.filter((f) => !f.secret);
   const secretFacts = ctx.facts.filter((f) => f.secret);
   if (openFacts.length) open.push(`Quick facts: ${openFacts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
+  if (e.image) open.push(IMAGE_NOTE);
   if (secretFacts.length) {
     secret.push(`### ${e.name}: quick facts the PC doesn't know`, ...secretFacts.map((f) => `- ${f.label}: ${f.text}${f.knowers.length ? ` (known to ${f.knowers.join(", ")})` : ""}`));
   }
@@ -186,6 +190,7 @@ export function renderEntity(page: EntityPage, ctx: EntityContext, view: "gm" | 
     const lines = [`# ${page.name} (${page.type})`];
     const facts = ctx.facts.filter((f) => !f.secret);
     if (facts.length) lines.push(`Quick facts: ${facts.map((f) => `${f.label}: ${f.text}`).join(" · ")}`);
+    if (page.image) lines.push(IMAGE_NOTE);
     if (page.summary) lines.push(page.summary);
     for (const s of page.sections.filter((s) => s.visibility === "public" || pcKnows.has(s.id))) lines.push("", `## ${s.heading}`, s.bodyMd);
     const known = ctx.items.filter((i): i is Extract<ContextItem, { kind: "update" }> => i.kind === "update" && pcKnows.has(i.update.id));

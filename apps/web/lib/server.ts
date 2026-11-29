@@ -6,7 +6,7 @@
  * - **Remote** (Milestone 8, `CONTINUITY_DATABASE_URL` set): Postgres (Supabase), sign-in required. Each
  *   request gets an engine scoped to the signed-in account (`scopeStorage`), so it sees only its own worlds.
  */
-import { RulesEngine, SqliteStorage, WebViews, openRemote, scopeStorage, type PgStorage, type RemoteStore, type Scope } from "@continuity/core";
+import { RulesEngine, SqliteStorage, WebViews, openRemote, scopeStorage, type FileStore, type PgStorage, type RemoteStore, type Scope } from "@continuity/core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,6 +14,7 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { currentAccount } from "./auth";
+import { localFiles, supabaseFiles } from "./files";
 
 export type App = { engine: RulesEngine; views: WebViews };
 type Remote = { storage: PgStorage; remote: RemoteStore };
@@ -34,9 +35,9 @@ export function remoteDb(): Promise<Remote> {
 }
 
 /** An engine for one account on the remote database. Also used by the /mcp endpoint. */
-export async function engineFor(userId: string): Promise<RulesEngine> {
+export async function engineFor(userId: string, files?: FileStore): Promise<RulesEngine> {
   const { storage, remote } = await remoteDb();
-  return new RulesEngine(scopeStorage(storage, userId), { ownerId: userId, imports: remote.imports() });
+  return new RulesEngine(scopeStorage(storage, userId), { ownerId: userId, imports: remote.imports(), ...(files && { files }) });
 }
 
 /** Make sure the account has its `users` row (its id is the Supabase user id). */
@@ -51,7 +52,7 @@ function local(): App & { dbPath: string } {
     process.env.CONTINUITY_MIGRATIONS ||= resolve(process.cwd(), "../../packages/core/drizzle");
     const dbPath = process.env.CONTINUITY_DB || join(homedir(), ".continuity-engine", "continuity.db");
     if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
-    const engine = new RulesEngine(SqliteStorage.open(dbPath));
+    const engine = new RulesEngine(SqliteStorage.open(dbPath), { files: localFiles(dbPath) });
     g.__continuity = { engine, views: new WebViews(engine), dbPath };
   }
   return g.__continuity;
@@ -65,7 +66,7 @@ export const app = cache(async (): Promise<App> => {
   const account = await currentAccount();
   if (!account) redirect("/login");
   await ensureUser(account.id, account.name);
-  const engine = await engineFor(account.id);
+  const engine = await engineFor(account.id, supabaseFiles());
   return { engine, views: new WebViews(engine) };
 });
 

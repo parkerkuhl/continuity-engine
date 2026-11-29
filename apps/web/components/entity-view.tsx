@@ -13,6 +13,7 @@ import { EmptySlots, type Slot } from "./empty-slots";
 import { ApproveButton, Knows, RejectButton, Severity, StatusPill, TagChips, chapterTag, editProps, extraTags } from "./update-card";
 import { PcSheetBody, text } from "./pc-sheet";
 import { QuickFacts } from "./quick-facts";
+import { ImageCard } from "./image-card";
 import { UpdateItem } from "./update-item";
 import { VisibilityButton } from "./visibility-button";
 import { SourcePill, TYPE_LABEL, TYPE_PLURAL } from "./wiki-browser";
@@ -533,6 +534,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
             </article>
 
             <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
+              <ImageCard image={page.image} target={{ entityId: page.id }} path={path} name={page.name} kind="image" />
               {toPcSection && toPc && sectionCard(toPcSection, null, true)}
               <QuickFacts scope={scope} entityId={page.id} path={path} facts={view.facts} pages={links} />
               {scope.campaign && (

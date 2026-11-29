@@ -10,6 +10,7 @@ import { EntityType, Kebab, Source, Visibility } from "../enums";
 import { slugify } from "../slug";
 import type { EntityPage, NewEntity, NewSection, Section } from "../storage/types";
 import { splitSections } from "./sections";
+import { ImageFrontMatter } from "./images-file";
 
 /** Quick facts by field: a value (a slug for page fields), or `{value, secret: true, knows}` for a secret fact. */
 export const FactsFrontMatter = z
@@ -27,6 +28,7 @@ export const PageFrontMatter = z.object({
   status: z.literal("proposed").optional(),
   locked_sections: z.array(Kebab).default([]),
   facts: FactsFrontMatter,
+  image: ImageFrontMatter.optional(),
 });
 
 const HEADING = /^(.*?)\s*(?:<!--(.*?)-->)?\s*$/;
@@ -89,7 +91,7 @@ export function renderSectionList(summary: string | null, sections: Pick<Section
 }
 
 /** Parse a page into the input for `Storage.createEntity` (minus `worldId`). */
-export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId" | "facts"> & { factsFm: FactsFrontMatter } {
+export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worldId" | "facts"> & { factsFm: FactsFrontMatter; imageFm?: ImageFrontMatter } {
   const { data, body } = splitFrontMatter(md, file);
   const fmResult = PageFrontMatter.safeParse(data);
   if (!fmResult.success) {
@@ -97,7 +99,7 @@ export function parseEntityPage(md: string, file: string): Omit<NewEntity, "worl
   }
   const fm = fmResult.data;
   const { summary, sections } = parseSectionList(body, file, fm.locked_sections);
-  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections, factsFm: fm.facts };
+  return { slug: fm.id, type: fm.type, name: fm.name, aliases: fm.aliases, source: fm.source, ...(fm.status && { status: fm.status }), summary, sections, factsFm: fm.facts, ...(fm.image && { imageFm: fm.image }) };
 }
 
 /** The inverse of `renderSectionList`. `summary` is "" when there is no `## Summary`. */
