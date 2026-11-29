@@ -1,0 +1,68 @@
+// Coherence phase 1 through MCP: get_context's new blocks, log_scene's continuity checks, and who_knows,
+// with anything the PC doesn't know kept in the GM ONLY block.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { RulesEngine, SqliteStorage } from "@continuity/core";
+import { describe, expect, it } from "vitest";
+import { createServer } from "../src/server";
+import { GM_ONLY } from "../src/render";
+
+async function play() {
+  const engine = new RulesEngine(SqliteStorage.open(":memory:"));
+  const server = createServer(engine);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(b);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+    return { text: r.content[0]!.text, isError: !!r.isError };
+  };
+  const world = await call("create_world", { name: "Free Cities", pitch: "Debts.", depth: "compact", approval_mode: "autopilot" });
+  const worldId = /world_id: ([\w-]+)/.exec(world.text)?.[1] ?? (await engine.listWorlds())[0]!.world.id;
+  for (const [type, name] of [["character", "Marro"], ["character", "Hesse"], ["character", "Rickard Snow"], ["place", "Volantis"]] as const) {
+    await call("create_entity", { world_id: worldId, type, name, source: "invention", summary: `${name}.` });
+  }
+  await call("edit_entity", { world_id: worldId, entity: "Rickard Snow", sections: [{ key: "hiding", heading: "Hiding", body: "His mother was a Maegyr.", visibility: "secret" }] });
+  const campaign = await call("create_campaign", { world_id: worldId, name: "Run", settings: {}, approval_mode: "autopilot" });
+  const campaignId = (await engine.listWorlds())[0]!.campaigns[0]!.id;
+  expect(campaign.isError).toBe(false);
+  await call("open_campaign", { campaign_id: campaignId });
+  await call("update_campaign", { campaign_id: campaignId, pc_sheet: { name: "Marro" }, as_of: "Spring, year 3" });
+  return { call, campaignId };
+}
+
+describe("Coherence phase 1 over MCP", () => {
+  it("get_context shows where we left off, threads in play, last-with-PC lines and checks", async () => {
+    const { call, campaignId } = await play();
+    await call("get_context", { campaign_id: campaignId, present: ["Marro", "Hesse"], place: "Volantis" });
+    await call("log_scene", {
+      campaign_id: campaignId,
+      summary: "Hesse meets Marro at the gate.",
+      present: ["Marro", "Hesse"],
+      place: "Volantis",
+      updates: [],
+      thread_changes: [{ title: "Hesse's missing letter", tags: ["hesse"] }],
+    });
+    await call("edit_entity", { campaign_id: campaignId, entity: "Hesse", facts: { status: "dead" } });
+    const c = await call("get_context", { campaign_id: campaignId, present: ["Marro", "Hesse", "Rickard Snow"], place: "Volantis" });
+    expect(c.text).toContain("## Where we left off\nStory moment: Spring, year 3\n- ch-01-s1 at Volantis: Hesse meets Marro at the gate.");
+    expect(c.text).toContain("## Threads in play\n- **Hesse's missing letter** (tagged Hesse)");
+    expect(c.text).toContain("## Continuity checks");
+    expect(c.text).toMatch(/Hesse is marked dead/);
+    expect(c.text).toContain("Last with the PC: ch-01-s1 at Volantis");
+    expect(c.text).toContain("No logged scene with the PC yet");
+    expect(c.text).toContain("Last scene here: ch-01-s1 at Volantis");
+  });
+
+  it("who_knows puts what the PC doesn't know under GM ONLY", async () => {
+    const { call, campaignId } = await play();
+    await call("get_context", { campaign_id: campaignId, present: ["Marro", "Hesse", "Rickard Snow"] });
+    await call("log_scene", { campaign_id: campaignId, summary: "Hesse finds out.", present: ["Hesse", "Rickard Snow"], updates: [], secrets_learned: [{ entity: "Rickard Snow", section: "hiding", by: ["Hesse"] }] });
+    const r = await call("who_knows", { campaign_id: campaignId, subject: "Rickard Snow", character: "Marro", about: "mother" });
+    expect(r.isError).toBe(false);
+    const [open, secret] = r.text.split(GM_ONLY);
+    expect(open).not.toContain("Maegyr");
+    expect(secret).toContain("**Marro doesn't know.** Secret section \"Hiding\": His mother was a Maegyr. (known to Hesse)");
+  });
+});

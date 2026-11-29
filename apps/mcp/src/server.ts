@@ -366,21 +366,21 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     "get_context",
     {
       title: "Get context",
-      description: "Call before each scene with everyone present, the place and the threads in play. Returns summaries, updates, what each character knows, rulings and the voice sample to write this scene against, ranked by precedence, and marks each entity as read.",
-      inputSchema: { campaign_id: campaignId, present: z.array(z.string()).describe("names, aliases or slugs"), place: z.string().optional(), threads: z.array(z.string()).default([]) },
+      description: "Call before each scene with everyone present, the place and the threads in play. Returns where the story left off (the last logged scenes), open threads tagged with anyone or anywhere in the scene, when each character was last with the PC, continuity checks, summaries, updates, what each character knows, rulings and the voice sample to write this scene against, ranked by precedence, and marks each entity as read.",
+      inputSchema: {
+        campaign_id: campaignId,
+        present: z.array(z.string()).describe("names, aliases or slugs"),
+        place: z.string().optional(),
+        threads: z.array(z.string()).default([]).describe("titles (or a few words of a title) of threads in play; threads tagged with anyone present come back on their own"),
+      },
     },
     (a) =>
       guard(async () => {
         const s = await session(a.campaign_id);
         if (!s.ok) return refused(s.refusal);
-        const r = await engine.getContext({ sessionId: s.value, present: a.present, ...(a.place && { place: a.place }) });
+        const r = await engine.getContext({ sessionId: s.value, present: a.present, ...(a.place && { place: a.place }), threads: a.threads });
         if (!r.ok) return refused(r.refusal);
-        let text = md.renderContext(r.value);
-        if (a.threads.length) {
-          const threads = await engine.storage.listThreads(a.campaign_id);
-          const wanted = threads.filter((t) => a.threads.some((q) => q.toLowerCase() === t.title.toLowerCase() || q === t.id));
-          if (wanted.length) text = text.replace(/\n---\n## GM ONLY|$/, (m) => `\n\n## Threads in play\n${wanted.map((t) => `- ${t.title} [${t.state}]: ${t.bodyMd}`).join("\n")}${m}`);
-        }
+        const text = md.renderContext(r.value);
         return reply(text, { scene_id: r.value.scene.id, read: r.value.entities.map((e) => e.entity.slug), warnings: r.value.warnings });
       })(),
   );
@@ -408,6 +408,29 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           }
         }
         return reply(md.renderEntity(r.value.page, r.value.context, a.view, pcKnows), { entity_id: r.value.page.id, slug: r.value.page.slug, view: a.view });
+      })(),
+  );
+
+  server.registerTool(
+    "who_knows",
+    {
+      title: "Who knows",
+      description:
+        "Before a character reveals, hides, lies about or acts on something secret: lists the secret sections, secret quick facts and updates about a page, with who knows each. Pass character to see what that character knows and doesn't; about narrows to items naming those words. Marks the page as read.",
+      inputSchema: {
+        campaign_id: z.string().optional(),
+        subject: z.string().describe("the page the secret is about: id, slug, name or alias"),
+        character: z.string().optional().describe("the character whose knowledge you're checking"),
+        about: z.string().optional().describe("a few words to narrow the items, e.g. \"mother Maegyr\""),
+      },
+    },
+    (a) =>
+      guard(async () => {
+        const s = await session(a.campaign_id);
+        if (!s.ok) return refused(s.refusal);
+        const r = await engine.whoKnows({ sessionId: s.value, subject: a.subject, ...(a.character && { character: a.character }), ...(a.about && { about: a.about }) });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderWhoKnows(r.value), { subject: r.value.subject.slug, character: r.value.character?.slug ?? null, items: r.value.items.length });
       })(),
   );
 

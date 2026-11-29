@@ -37,6 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
+import { presenceChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
 import type {
@@ -61,7 +62,7 @@ import type {
   WriteMeta,
 } from "../storage/types";
 import { assembleEntityContext, type EntityContext } from "./precedence";
-import { effectiveFacts, mergeFacts } from "./facts";
+import { describeFacts, effectiveFacts, mergeFacts } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { ok, refuse, type Refusal, type Result } from "./result";
 
@@ -233,6 +234,38 @@ export interface SceneContext {
   /** Glossary terms named in what this context returns (SPEC `get_context`); `secret` ones go in GM ONLY. */
   glossary: GlossaryTerm[];
   warnings: string[];
+  /** Where the story left off: the campaign's as-of moment and the last logged scenes, newest first. */
+  recap: { asOf: string | null; recent: SceneRef[] };
+  /** Open threads in play: the ones asked for by name, plus every open thread tagged with someone or somewhere in the scene. */
+  threads: { thread: Thread; why: string }[];
+  /** For each returned entity (by id): the last logged scene it shared with the PC (for a place: the last scene there), or null. */
+  lastWithPc: Record<string, SceneRef | null>;
+  /** Continuity checks against quick facts (SPEC "Continuity checks"). */
+  checks: ContinuityCheck[];
+}
+
+/** A logged scene with its place's name, for recaps. */
+export interface SceneRef {
+  scene: Scene;
+  place: Pick<Entity, "id" | "slug" | "name"> | null;
+}
+
+/** What `who_knows` returns: each secret or knowledge-tracked item about one page, with who knows it. */
+export interface WhoKnows {
+  subject: Entity;
+  /** The character asked about, if any; `known` on each item is then about them. */
+  character: Entity | null;
+  pc: Entity | null;
+  items: {
+    kind: "section" | "fact" | "update";
+    label: string;
+    text: string;
+    knowers: Pick<Entity, "id" | "slug" | "name">[];
+    /** The PC knows it (or it is public). */
+    pcKnows: boolean;
+    /** The asked-about character knows it; null when no character was given. */
+    known: boolean | null;
+  }[];
 }
 
 export type UpdateResult =
@@ -251,6 +284,8 @@ export interface SceneLogged {
   factsLearned: { entity: Entity; fact: Fact; knowers: Entity[] }[];
   /** A voice audit lands on this scene (every VOICE_AUDIT_SCENES logged scenes in a chapter). */
   voiceAuditDue: boolean;
+  /** Continuity checks on who was present and on the stored updates (SPEC "Continuity checks"). */
+  checks: ContinuityCheck[];
 }
 
 /** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
@@ -281,6 +316,8 @@ export type ThreadChange = z.input<typeof ThreadChange>;
 export const VOICE_AUDIT_EVERY = 6;
 /** log_scene flags a voice audit every this many logged scenes in a chapter (the play module audits every 3 to 5). */
 export const VOICE_AUDIT_SCENES = 4;
+/** How many logged scenes `get_context` returns as "where we left off". */
+export const RECAP_SCENES = 2;
 
 /**
  * The section that says who a character is to the PC, such as "Older brother". It belongs to one playthrough,
@@ -481,7 +518,7 @@ export class RulesEngine {
   // ================= reads =================
 
   /** Context for a scene. Logs every returned entity as read; starts a scene unless the last one is unlogged. */
-  async getContext(input: { sessionId: string; present: string[]; place?: string }): Promise<Result<SceneContext>> {
+  async getContext(input: { sessionId: string; present: string[]; place?: string; threads?: string[] }): Promise<Result<SceneContext>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
@@ -519,6 +556,35 @@ export class RulesEngine {
         ...c.knows.map((u) => u.bodyMd),
       ]),
     ];
+    // Where we left off, threads in play, and who last shared a scene with the PC.
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt && x.id !== scene!.id);
+    logged.sort((a, b) => b.chapter - a.chapter || b.number - a.number);
+    const recent: SceneRef[] = [];
+    for (const x of logged.slice(0, RECAP_SCENES)) recent.push(await this.sceneRef(x));
+    const lastWithPc: Record<string, SceneRef | null> = {};
+    for (const e of all) {
+      if (e.id === pcId) continue;
+      const hit = place && e.id === place.id
+        ? logged.find((x) => x.placeEntityId === e.id)
+        : logged.find((x) => x.presentEntityIds.includes(e.id) && (!pcId || x.presentEntityIds.includes(pcId)));
+      lastWithPc[e.id] = hit ? await this.sceneRef(hit) : null;
+    }
+    const openThreads = (await this.storage.listThreads(campaign.id)).filter((t) => t.state === "open");
+    const threads: SceneContext["threads"] = [];
+    for (const q of input.threads ?? []) {
+      const t = findThread(openThreads, q);
+      if (!t) {
+        warnings.push(`No open thread "${q}". Open threads: ${openThreads.map((t) => `"${t.title}"`).join(", ") || "none"}.`);
+        continue;
+      }
+      if (!threads.some((x) => x.thread.id === t.id)) threads.push({ thread: t, why: "asked for" });
+    }
+    const slugs = new Map(all.map((e) => [e.slug, e.name]));
+    for (const t of openThreads) {
+      if (threads.some((x) => x.thread.id === t.id)) continue;
+      const hits = t.tags.filter((tag) => slugs.has(tag)).map((tag) => slugs.get(tag)!);
+      if (hits.length) threads.push({ thread: t, why: `tagged ${hits.join(", ")}` });
+    }
     return ok({
       scene,
       entities,
@@ -526,7 +592,74 @@ export class RulesEngine {
       voiceAnchor: await this.storage.getVoiceAnchor(campaign.id),
       glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
       warnings,
+      recap: { asOf: campaign.asOfStoryTime ?? null, recent },
+      threads,
+      lastWithPc,
+      checks: await presenceChecks(this.storage, campaign, present.value, place, pcId),
     });
+  }
+
+  private async sceneRef(scene: Scene): Promise<SceneRef> {
+    const p = scene.placeEntityId ? await this.storage.getEntity(scene.placeEntityId) : null;
+    return { scene, place: p ? { id: p.id, slug: p.slug, name: p.name } : null };
+  }
+
+  /**
+   * Who knows what about one page (SPEC `who_knows`): its secret sections, secret quick facts and the live updates
+   * about it, each with its knowers. With `character`, each item says whether that character knows it. `about`
+   * keeps the items whose text names any of its words. Marks the subject (and the character) as read.
+   */
+  async whoKnows(input: { sessionId: string; subject: string; character?: string; about?: string }): Promise<Result<WhoKnows>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const r = await this.resolve(campaign, input.subject);
+    if (!r.ok) return r;
+    const subject = r.value;
+    let character: Entity | null = null;
+    if (input.character) {
+      const c = await this.resolve(campaign, input.character);
+      if (!c.ok) return c;
+      character = c.value;
+    }
+    await this.storage.recordReads(input.sessionId, [subject.id, ...(character ? [character.id] : [])]);
+    const pc = await this.pcEntity(campaign);
+    const names = async (ids: string[]) => {
+      const out: WhoKnows["items"][number]["knowers"] = [];
+      for (const id of ids) {
+        const e = await this.storage.getEntity(id);
+        if (e) out.push({ id: e.id, slug: e.slug, name: e.name });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    };
+    const items: WhoKnows["items"] = [];
+    const add = (kind: WhoKnows["items"][number]["kind"], label: string, text: string, ids: string[], everyone: boolean, knowers: WhoKnows["items"][number]["knowers"]) =>
+      items.push({
+        kind,
+        label,
+        text,
+        knowers,
+        pcKnows: everyone || (!!pc && ids.includes(pc.id)),
+        known: character ? everyone || ids.includes(character.id) || character.id === subject.id : null,
+      });
+    const page = await this.storage.getPage(subject.id, { campaignId: campaign.id });
+    for (const sec of page?.sections ?? []) {
+      if (sec.visibility !== "secret") continue;
+      const ids = await this.storage.listKnowers("section", sec.id);
+      add("section", `Secret section "${sec.heading}"`, sec.bodyMd, ids, false, await names(ids));
+    }
+    for (const f of await describeFacts(this.storage, subject, campaign.id, pc?.id ?? null)) {
+      if (f.fact.visibility !== "secret") continue;
+      const ids = await this.storage.listKnowers("fact", f.fact.id);
+      add("fact", `Secret quick fact ${f.label}`, f.text, ids, false, await names(ids));
+    }
+    for (const u of await this.storage.listUpdates(campaign.id, { entityId: subject.id, status: ["confirmed", "proposed"] })) {
+      const ids = await this.storage.listKnowers("update", u.id);
+      add("update", `Update #${u.seq} (${u.type}${u.status === "proposed" ? ", proposed" : ""})`, u.bodyMd, ids, false, await names(ids));
+    }
+    const words = (input.about ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+    const kept = words.length ? items.filter((i) => words.some((w) => `${i.label} ${i.text}`.toLowerCase().includes(w))) : items;
+    return ok({ subject, character, pc, items: kept });
   }
 
   /** Every term on the world's Glossary page, with this campaign's sections when given (secret ones marked). */
@@ -761,7 +894,7 @@ export class RulesEngine {
       if (!p.success) return refuse("invalid", `Thread change: ${p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
       const c = p.data;
       if (c.thread) {
-        const t = threads.find((t) => t.id === c.thread || t.title.toLowerCase() === c.thread!.toLowerCase());
+        const t = findThread(threads, c.thread);
         if (!t) {
           return refuse("not_found", `No thread "${c.thread}". Open threads: ${threads.filter((t) => t.state === "open").map((t) => `"${t.title}"`).join(", ") || "none"}. Leave out "thread" to open a new one.`);
         }
@@ -918,7 +1051,10 @@ export class RulesEngine {
       await this.storage.setVoiceAnchor({ ...anchor, scenesSinceAudit: count }, AI("log_scene"));
       voiceAuditDue = count % VOICE_AUDIT_SCENES === 0;
     }
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue });
+    const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    const checks = await presenceChecks(this.storage, campaign, present.value, place, pcId);
+    for (const x of results) if (x.ok) checks.push(...(await updateChecks(this.storage, campaign, x.update, pcId)));
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
@@ -2158,6 +2294,20 @@ export function formatChangelog(entries: ChangelogEntry[]): string {
 function tidyTitle(s: string): string {
   const t = s.trim().replace(/(?<!\.)\.$/, "");
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/**
+ * A thread by id or title: an exact title (any case) first, then the one open thread whose title contains the
+ * words asked for ("the debt" finds "Rickard's debt to the Iron Bank"). Two partial matches find nothing.
+ */
+function findThread(threads: Thread[], q: string): Thread | undefined {
+  const want = q.trim().toLowerCase();
+  const exact = threads.find((t) => t.id === q || t.title.toLowerCase() === want);
+  if (exact) return exact;
+  const words = want.split(/\s+/).filter((w) => w.length > 2 && !["the", "and"].includes(w));
+  if (!words.length) return undefined;
+  const partial = threads.filter((t) => t.state === "open" && words.every((w) => t.title.toLowerCase().includes(w)));
+  return partial.length === 1 ? partial[0] : undefined;
 }
 
 function dedupe(es: Entity[]): Entity[] {
