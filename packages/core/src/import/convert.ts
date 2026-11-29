@@ -150,18 +150,28 @@ const FOLDER: Record<EntityType, string> = {
   event: "events",
 };
 
-/** Guess a page type from a folder name, tag or template name in another tool. */
+const TYPE_WORDS: [EntityType, RegExp][] = [
+  ["character", /(character|person|people|npc|\bpcs?\b|player|figure|deity|deities|\bgods?\b|hero|villain)/],
+  ["faction", /(faction|organi[sz]ation|\borgs?\b|guild|\bhouses?\b|famil|clan|\border\b|military|religion|church|cult|government|compan)/],
+  ["place", /(place|location|settlement|city|cities|town|village|region|countr|landmark|building|geograph|planet|realm|dungeon)/],
+  ["item", /(item|object|artifact|artefact|weapon|equipment|vehicle|treasure|relic)/],
+  ["event", /(event|history|battle|session|journal)/],
+  ["rule", /(\brules?\b|mechanic|\blaws?\b|spell|abilit)/],
+  ["concept", /(concept|lore|setting|culture|language|species|\brace|ethnicit|tradition|technology|magic|myth|glossary|condition|document)/],
+];
+
+/**
+ * Guess a page type from words another tool attaches to a page (a template name, tags, a folder). The first type
+ * in TYPE_WORDS order that any word names wins, so "notable persons" beats "age of war". Null when none does.
+ */
 export function typeFromWords(...words: (string | undefined | null)[]): EntityType | null {
-  for (const raw of words) {
-    const w = (raw ?? "").toLowerCase();
-    if (!w) continue;
-    if (/(character|person|people|npc|pc\b|player|figure|creature|deity|god)/.test(w)) return "character";
-    if (/(place|location|settlement|city|cities|town|village|region|country|countr|landmark|building|map|geograph|planet|realm|dungeon)/.test(w)) return "place";
-    if (/(faction|organi[sz]ation|org\b|orgs|guild|house|family|families|clan|order|military|religion|church|cult|government|compan)/.test(w)) return "faction";
-    if (/(item|object|artifact|artefact|weapon|equipment|vehicle|treasure|relic)/.test(w)) return "item";
-    if (/(event|history|battle|war\b|timeline-event|session|journal)/.test(w)) return "event";
-    if (/(rule|mechanic|law|spell|ability|abilit)/.test(w)) return "rule";
-    if (/(concept|lore|setting|culture|language|species|race|ethnicit|tradition|technology|magic|myth|note|glossary|condition|document)/.test(w)) return "concept";
-  }
+  const ws = words.map((w) => (w ?? "").toLowerCase()).filter(Boolean);
+  for (const [type, re] of TYPE_WORDS) if (ws.some((w) => re.test(w))) return type;
   return null;
+}
+
+/** "Lignite (Woodstone)" also goes by "Woodstone" and "Lignite". */
+export function parentheticalAliases(title: string): string[] {
+  const m = /^(.+?)\s*\(([^()]+)\)\s*$/.exec(title);
+  return m ? [m[2]!.trim(), m[1]!.trim()] : [];
 }

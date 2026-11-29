@@ -1,6 +1,6 @@
 // Gap list Phase 6 (SPEC "Web app screens" Glossary, `get_context` glossary terms, Phase 0 import from other tools).
 import { describe, expect, it } from "vitest";
-import { RulesEngine, WebViews, convertObsidian, glossaryTerms, isMarkdownFolder, sortTerms, splitBody, termsNamedIn } from "../src";
+import { RulesEngine, WebViews, convertLegendKeeper, convertObsidian, isLegendKeeperExport, glossaryTerms, isMarkdownFolder, sortTerms, splitBody, termsNamedIn } from "../src";
 import { USER, seed, setup } from "./helpers";
 
 const GLOSSARY = [
@@ -114,5 +114,64 @@ describe("Obsidian import", () => {
     const wren = (await g.storage.getPage(by("wren-hollis").id, { campaignId: null }))!;
     expect(wren.sections.map((s) => [s.heading, s.visibility])).toEqual([["Wants", "secret"], ["Summary notes", "secret"]]);
     expect(glossaryTerms((await g.storage.getPage(by("glossary").id, { campaignId: null }))!.sections).map((t) => t.term)).toEqual(["By the lamp"]);
+  });
+});
+
+describe("LegendKeeper import", () => {
+  const p = (...content: unknown[]) => ({ type: "paragraph", content });
+  const t = (text: string, marks?: unknown[]) => ({ type: "text", text, ...(marks && { marks }) });
+  const mention = (id: string, text: string, alias = "") => ({ type: "mention", attrs: { id, text, alias } });
+  const page = (content: unknown[], extra: Record<string, unknown> = {}) => ({ id: "d", name: "Main", type: "page", isFirst: true, isHidden: false, pos: "N", content: { type: "doc", content }, ...extra });
+  const res = (id: string, name: string, tags: string[], documents: unknown[], parentId?: string, extra: Record<string, unknown> = {}) => ({ id, name, tags, aliases: [], documents, isHidden: false, pos: id, properties: [], ...(parentId && { parentId }), ...extra });
+  const data = {
+    version: 1,
+    resources: [
+      res("aaaaaaaaaaaaaaaaaaaaaa01", "Natural History", ["index"], [
+        page([
+          { type: "bodiedExtension", attrs: { extensionKey: "block-secret", parameters: { extensionTitle: "Secret" } }, content: [p(t("Only the owner reads this."))] },
+          { type: "mediaSingle", content: [{ type: "media", attrs: { url: "https://x/y.jpg" } }] },
+          p(t("A survey of the "), t("known", [{ type: "em" }]), t(" world.")),
+          { type: "heading", attrs: { level: 2 }, content: [t("Known Applications")] },
+          { type: "bulletList", content: [{ type: "listItem", content: [p(t("Ritual"))] }, { type: "listItem", content: [p(t("War"))] }] },
+          { type: "extension", attrs: { extensionKey: "block-subpage-index" } },
+        ]),
+        { id: "m", name: "Map", type: "map", content: { pins: [] } },
+      ]),
+      res("aaaaaaaaaaaaaaaaaaaaaa02", "Aurelia", ["notable persons", "age of war"], [page([p(t("The first "), mention("aaaaaaaaaaaaaaaaaaaaaa03", "Connectors", "Connector"), t("."))])], "aaaaaaaaaaaaaaaaaaaaaa01"),
+      res("aaaaaaaaaaaaaaaaaaaaaa03", "Connectors", ["faction"], [
+        page([p(t("They read "), t("the Bridge", [{ type: "link", attrs: { href: "https://app.legendkeeper.com/a/worlds/w/atlas/aaaaaaaaaaaaaaaaaaaaaa04" } }]), t("."))]),
+        page([{ type: "panel", attrs: { panelType: "error" }, content: [p(t("Beware."))] }], { name: "Notable Specimens", isFirst: false, pos: "O" }),
+      ], "aaaaaaaaaaaaaaaaaaaaaa02"),
+      res("aaaaaaaaaaaaaaaaaaaaaa04", "Lignite (Woodstone)", [], [page([p(t("Used for toys."))])], "aaaaaaaaaaaaaaaaaaaaaa01", { isHidden: true }),
+    ],
+  };
+
+  it("converts a project export into draft pages with nesting, links, secrets and types", async () => {
+    expect(isLegendKeeperExport(data)).toBe(true);
+    expect(isLegendKeeperExport({ resources: [] })).toBe(false);
+    const c = convertLegendKeeper(data);
+    expect(c.notes).toEqual(["1 image inside a page was left out.", "1 map was left out."]);
+    const file = (end: string) => [...c.files].find(([path]) => path.endsWith(end))![1];
+    const root = file("setting/natural-history.md");
+    expect(root).toContain("## Summary\nA survey of the *known* world.");
+    expect(root).toContain("## Known Applications\n- Ritual\n- War");
+    expect(root).toContain("## Secret  <!-- visibility: secret -->\nOnly the owner reads this.");
+    expect(file("characters/aurelia.md")).toContain("The first [[Connectors|Connector]].");
+    const connectors = file("factions/connectors.md");
+    expect(connectors).toMatch(/^parent: aurelia$/m);
+    expect(connectors).toContain("They read [[Lignite (Woodstone)|the Bridge]].");
+    expect(connectors).toContain("## Notable Specimens\n> Beware.");
+    const lignite = file("setting/lignite-woodstone.md");
+    expect(lignite).toMatch(/^aliases: \[Woodstone, Lignite\]$/m);
+
+    const g = await game();
+    const world = await g.engine.importWorld(c.files);
+    expect(world.ok).toBe(true);
+    if (!world.ok) return;
+    expect(world.value.name).toBe("Natural History");
+    const pages = await g.storage.listEntities(world.value.id);
+    expect(pages).toHaveLength(4);
+    const hidden = (await g.storage.getPage(pages.find((x) => x.slug === "lignite-woodstone")!.id, { campaignId: null }))!;
+    expect(hidden.sections.every((s) => s.visibility === "secret")).toBe(true);
   });
 });

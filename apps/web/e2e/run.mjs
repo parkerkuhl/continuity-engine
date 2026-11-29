@@ -491,7 +491,7 @@ try {
       "Lantern Coast/People/Wren Hollis.md": strToU8("A lamplighter with a smuggler's past.\n\n## Wants\nTo leave the coast."),
     });
     await page.goto(BASE);
-    await page.getByLabel("Export or notes .zip").setInputFiles({ name: "Lantern Coast.zip", mimeType: "application/zip", buffer: Buffer.from(vault) });
+    await page.getByLabel("Export file").setInputFiles({ name: "Lantern Coast.zip", mimeType: "application/zip", buffer: Buffer.from(vault) });
     await page.getByRole("button", { name: "Import", exact: true }).click();
     await page.waitForURL(/\/w\/[^/]+\/review/);
     const queue = await page.locator("main").innerText();
@@ -504,6 +504,17 @@ try {
     await page.goto(page.url().replace(/\/e\/wren-hollis$/, "/e/the-stilts"));
     const stilts = await page.getByRole("navigation", { name: "Breadcrumb" }).innerText();
     expect(stilts.includes("Saltmere"), `The Stilts isn't inside Saltmere: ${stilts}`);
+    // A LegendKeeper .json export imports the same way.
+    const lk = { version: 1, resources: [
+      { id: "lkroot", name: "Corvid Atlas", tags: [], aliases: [], documents: [{ name: "Main", type: "page", isFirst: true, content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A field guide." }] }] } }] },
+      { id: "lkchild", name: "Inferi", parentId: "lkroot", tags: ["notable persons"], aliases: [], documents: [{ name: "Main", type: "page", isFirst: true, content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Lord of the " }, { type: "mention", attrs: { id: "lkroot", text: "Corvid Atlas" } }, { type: "text", text: "." }] }] } }] },
+    ] };
+    await page.goto(BASE);
+    await page.getByLabel("Export file").setInputFiles({ name: "Corvid Atlas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(lk)) });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await page.waitForURL(/\/w\/[^/]+\/review/);
+    const lkQueue = await page.locator("main").innerText();
+    expect(lkQueue.includes("Inferi") && lkQueue.includes("Corvid Atlas"), `the LegendKeeper pages aren't in the review queue: ${lkQueue.slice(0, 300)}`);
   });
 
   await page.goto(`${C}/wiki`);

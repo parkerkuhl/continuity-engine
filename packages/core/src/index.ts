@@ -23,3 +23,4 @@ export * from "./files";
 export type { ImageFiles } from "./markdown/images-file";
 export { bundleWorld, splitBody, typeFromWords, type Converted, type ForeignPage, type ForeignSection } from "./import/convert";
 export { convertObsidian, isMarkdownFolder } from "./import/obsidian";
+export { convertLegendKeeper, isLegendKeeperExport } from "./import/legendkeeper";

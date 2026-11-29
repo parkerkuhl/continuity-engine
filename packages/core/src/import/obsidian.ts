@@ -53,8 +53,9 @@ export function convertObsidian(files: Map<string, string>, opts: { worldName?: 
   for (const it of items) if (it.isIndex && it.parts.length) folderNote.set(it.parts.join("/"), it.title);
   const pages: ForeignPage[] = items.map((it) => {
     const tags = asList(it.fm.tags).map((t) => t.replace(/^#/, ""));
-    const type: EntityType =
-      typeFromWords(String(it.fm.type ?? ""), String(it.fm.category ?? ""), ...tags, ...[...it.parts].reverse()) ?? "concept";
+    // An explicit type first, then tags, then the nearest folder that names one.
+    let type: EntityType | null = typeFromWords(String(it.fm.type ?? ""), String(it.fm.category ?? "")) ?? typeFromWords(...tags);
+    for (const dir of [...it.parts].reverse()) type ??= typeFromWords(dir);
     // Parent: front matter, else the folder note of this folder (or of the folder above, for a folder note itself).
     let parent = typeof it.fm.parent === "string" ? strip(it.fm.parent) : undefined;
     if (!parent) {
@@ -67,7 +68,7 @@ export function convertObsidian(files: Map<string, string>, opts: { worldName?: 
       .replace(/^\s*%%[\s\S]*?%%\s*$/gm, "");
     return {
       title: it.title,
-      type,
+      type: type ?? "concept",
       aliases: asList(it.fm.aliases ?? it.fm.alias),
       body,
       ...(typeof it.fm.summary === "string" && { summary: it.fm.summary }),

@@ -129,12 +129,12 @@ export default async function Home() {
           </ActionForm>
         </section>
         <section className="card">
-          <h2 className="card-title">Import (.zip)</h2>
+          <h2 className="card-title">Import</h2>
           <p className="mt-1 text-sm text-muted">
-            A .zip made by Export: a world export becomes a new world; a campaign export brings its world with it. Or a zipped Obsidian vault or folder of Markdown notes: it becomes a new world whose pages wait for your approval in its review queue.
+            A .zip made by Export: a world export becomes a new world; a campaign export brings its world with it. Or another tool's export: a LegendKeeper .json, or a zipped Obsidian vault or folder of Markdown notes. It becomes a new world whose pages wait for your approval in its review queue.
           </p>
           <ActionForm action={importWorld} className="mt-3 flex flex-wrap gap-2">
-            <input type="file" name="file" accept=".zip" className="text-[13px]" aria-label="Export or notes .zip" required />
+            <input type="file" name="file" accept=".zip,.json" className="text-[13px]" aria-label="Export file" required />
             <button className="btn">Import</button>
           </ActionForm>
         </section>
