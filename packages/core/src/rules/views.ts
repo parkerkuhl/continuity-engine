@@ -748,18 +748,23 @@ export class WebViews {
    * show, by name, alias or [[link]]. One row per page, first place it is named.
    */
   async mentionedIn(scope: Scope, e: Entity): Promise<Mention[]> {
-    const names = [e.name, ...e.aliases];
+    const names = [e.name, ...e.aliases].filter((n) => n.trim().length >= 3);
     const campaignId = scope.campaign?.id ?? null;
+    // The search index (name, aliases, summary and every section body, prefix match) narrows the pages to read:
+    // any page that names this one is a hit for that name, so only hits are opened.
+    const candidates = new Map<string, Entity>();
+    for (const n of names) for (const h of await this.storage.search(scope.world.id, n, { campaignId, limit: 10_000 })) candidates.set(h.entity.id, h.entity);
     const out: Mention[] = [];
-    for (const other of await this.storage.listEntities(scope.world.id, { campaignId })) {
+    for (const other of candidates.values()) {
       if (other.id === e.id || other.status === "rejected") continue;
+      const page = await this.storage.getPage(other.id, { campaignId });
+      if (!page) continue;
       const ref = { id: other.id, slug: other.slug, name: other.name, type: other.type };
-      if (mentions(other.summary, names)) {
+      if (mentions(page.summary, names)) {
         out.push({ entity: ref, where: "Current state" });
         continue;
       }
-      const page = await this.storage.getPage(other.id, { campaignId });
-      for (const sec of page?.sections ?? []) {
+      for (const sec of page.sections) {
         if (!mentions(sec.bodyMd, names)) continue;
         if (!scope.spoilers && sec.visibility === "secret" && !(await this.pcKnows(scope, "section", sec.id))) continue;
         out.push({ entity: ref, where: sec.heading });
