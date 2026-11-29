@@ -177,6 +177,11 @@ export function renderContext(c: SceneContext): string {
     if (a.voiceRulings.length) lines.push("Voice rulings:", ...a.voiceRulings.map((r) => `- "${r}"`));
   }
   const secret: string[] = [];
+  const term = (t: SceneContext["glossary"][number]) => `- **${t.term}** (${t.category}): ${t.definition.replace(/\n+/g, " ")}`;
+  const openTerms = c.glossary.filter((t) => !t.secret);
+  const secretTerms = c.glossary.filter((t) => t.secret);
+  if (openTerms.length) lines.push("", "## Glossary (terms named below; use them as written)", ...openTerms.map(term));
+  if (secretTerms.length) secret.push("### Secret glossary terms", ...secretTerms.map(term));
   for (const e of c.entities) {
     const b = entityBlock(e);
     lines.push("", b.open);

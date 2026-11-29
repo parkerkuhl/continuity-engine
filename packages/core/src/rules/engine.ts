@@ -37,6 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
+import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
 import type {
   Chapter,
@@ -229,6 +230,8 @@ export interface SceneContext {
   rulings: Ruling[];
   /** The campaign's voice anchor, so the GM checks its prose against the sample before every scene. */
   voiceAnchor: VoiceAnchor | null;
+  /** Glossary terms named in what this context returns (SPEC `get_context`); `secret` ones go in GM ONLY. */
+  glossary: GlossaryTerm[];
   warnings: string[];
 }
 
@@ -507,13 +510,31 @@ export class RulesEngine {
     const entities = [];
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
     for (const e of all) entities.push(await assembleEntityContext(this.storage, campaign, e, pcId));
+    const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
+    const texts = [
+      ...rulings.map((r) => r.text),
+      ...entities.flatMap((c) => [
+        c.entity.summary,
+        ...c.items.map((i) => (i.kind === "summary" ? i.text : i.kind === "section" ? i.section.bodyMd : i.update.bodyMd)),
+        ...c.knows.map((u) => u.bodyMd),
+      ]),
+    ];
     return ok({
       scene,
       entities,
-      rulings: await this.storage.listRulings(campaign.worldId, campaign.id),
+      rulings,
       voiceAnchor: await this.storage.getVoiceAnchor(campaign.id),
+      glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
       warnings,
     });
+  }
+
+  /** Every term on the world's Glossary page, with this campaign's sections when given (secret ones marked). */
+  async glossary(worldId: string, campaignId: string | null): Promise<GlossaryTerm[]> {
+    const e = await this.storage.getEntityBySlug(worldId, GLOSSARY_SLUG);
+    if (!e || e.status === "rejected" || (e.campaignId && e.campaignId !== campaignId)) return [];
+    const page = await this.storage.getPage(e.id, { campaignId });
+    return page ? glossaryTerms(page.sections) : [];
   }
 
   async readEntity(input: { sessionId: string; ref: string }): Promise<Result<{ page: EntityPage; context: EntityContext }>> {

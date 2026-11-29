@@ -3,7 +3,7 @@
  * Server actions. Each one calls RulesEngine (or WebViews) in packages/core and nothing else,
  * so every rule applies to the web app exactly as it does to Claude.
  */
-import { isCampaignExport, type StoredFile } from "@continuity/core";
+import { convertLegendKeeper, convertObsidian, isCampaignExport, isLegendKeeperExport, isMarkdownFolder, type Converted, type StoredFile } from "@continuity/core";
 import { unzipSync, strFromU8 } from "fflate";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -70,6 +70,34 @@ export async function createCampaign(_: ActionState, f: FormData): Promise<Actio
 export async function importWorld(_: ActionState, f: FormData): Promise<ActionState> {
   const file = f.get("file");
   if (!(file instanceof File) || file.size === 0) return fail("Choose a .zip exported from a world or a campaign.");
+  const { engine } = await app();
+  const baseName = file.name.replace(/\.(zip|json)$/i, "").trim();
+  // Gap list Phase 6: another tool's export is converted into a world whose pages wait in its review queue.
+  const importConverted = async (convert: () => Converted): Promise<ActionState> => {
+    let converted: Converted;
+    try {
+      converted = convert();
+    } catch (e) {
+      return fail(`Nothing was imported: ${(e as Error).message}`);
+    }
+    const w = await engine.importWorld(converted.files);
+    if (!w.ok) return fail(`Nothing was imported: ${w.refusal.message}`);
+    redirect(`/w/${w.value.id}/review`);
+  };
+  const legendKeeper = (text: string) => {
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    return isLegendKeeperExport(data) ? data : null;
+  };
+  if (/\.json$/i.test(file.name)) {
+    const data = legendKeeper(await file.text());
+    if (!data) return fail("That .json isn't a LegendKeeper export.");
+    return importConverted(() => convertLegendKeeper(data));
+  }
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
@@ -77,14 +105,21 @@ export async function importWorld(_: ActionState, f: FormData): Promise<ActionSt
     return fail("That file isn't a readable .zip.");
   }
   const files = new Map(Object.entries(entries).filter(([p]) => p.endsWith(".md")).map(([p, b]) => [p, strFromU8(b)]));
+  const jsons = Object.entries(entries).filter(([p]) => p.toLowerCase().endsWith(".json") && !p.includes(".obsidian/"));
+  if (files.size === 0 && jsons.length === 1) {
+    const data = legendKeeper(strFromU8(jsons[0]![1]));
+    if (data) return importConverted(() => convertLegendKeeper(data));
+  }
   // Image files the pages name (SPEC "Images"), from each export's images/ folder.
   const images = new Map(Object.entries(entries).filter(([p]) => /(^|\/)images\/[^/]+\.(png|jpe?g|webp)$/i.test(p)));
-  const { engine } = await app();
   if (isCampaignExport(files)) {
     const c = await engine.importCampaign(files, { images });
     if (!c.ok) return fail(`Nothing was imported: ${c.refusal.message}`);
     redirect(`/c/${c.value.campaign.id}`);
   }
+  // Gap list Phase 6: a folder of notes (Obsidian, or another tool's Markdown export) is converted first; its
+  // pages arrive as drafts for the world's review queue.
+  if (isMarkdownFolder([...files.keys()])) return importConverted(() => convertObsidian(files, { worldName: baseName }));
   const r = await engine.importWorld(files, images);
   if (!r.ok) return fail(`Nothing was imported: ${r.refusal.message}`);
   redirect(`/w/${r.value.id}`);

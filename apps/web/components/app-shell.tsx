@@ -69,6 +69,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
         </NavLink>
         <NavLink href={`${base}/cast`}>Cast</NavLink>
         <NavLink href={`${base}/timeline`}>Timeline</NavLink>
+        <NavLink href={`${base}/glossary`}>Glossary</NavLink>
         <NavLink href={`${base}/story`}>Story so far</NavLink>
         <NavLink href={`${base}#threads`}>
           Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
@@ -104,6 +105,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
           <Badge n={pages.length} />
         </NavLink>
         <NavLink href={`${base}/timeline`}>Timeline</NavLink>
+        <NavLink href={`${base}/glossary`}>Glossary</NavLink>
         {row?.campaigns.map((x) => (
           <NavLink key={x.id} href={`/c/${x.id}`}>
             {x.name} <span className="text-xs text-nav-muted">ch {x.currentChapter}</span>
