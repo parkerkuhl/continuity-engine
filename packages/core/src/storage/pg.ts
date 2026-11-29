@@ -29,6 +29,7 @@ import { matchDistance, slugify } from "../slug";
 import { hasLevel2Heading } from "../markdown/sections";
 import {
   StorageError,
+  parentRule,
   type Campaign,
   type CampaignPatch,
   type Chapter,
@@ -771,6 +772,7 @@ export class PgStorage implements Storage {
       status: check(PageStatus, input.status ?? "confirmed", "status"),
       facts: checkFacts(input.facts ?? []),
       image: null,
+      parentId: input.parentId ?? null,
     };
     if (!entity.name) throw new StorageError("invalid", "name is required");
     const sectionRows = (input.sections ?? []).map((sec, i) => this.newSectionRow(entity.id, entity.campaignId, sec, i));
@@ -782,6 +784,7 @@ export class PgStorage implements Storage {
 
     return this.write("entity", meta, async (tx) => {
       await this.requireWorld(tx, entity.worldId);
+      if (entity.parentId) await this.checkParent(tx, entity, entity.parentId);
       if (await tx.select().from(s.entities).where(and(eq(s.entities.worldId, entity.worldId), eq(s.entities.slug, entity.slug))).limit(1).then(first)) {
         throw new StorageError("duplicate", `an entity with slug "${entity.slug}" already exists in this world`);
       }
@@ -804,6 +807,8 @@ export class PgStorage implements Storage {
       after.summary = after.summary.replace(/\s+$/, "");
       after.facts = checkFacts(after.facts ?? []);
       after.image = after.image ? check(ImageRef, after.image, "image") : null;
+      after.parentId = after.parentId ?? null;
+      if (after.parentId && after.parentId !== before.parentId) await this.checkParent(tx, after, after.parentId);
       if (after.slug !== before.slug) {
         check(Kebab, after.slug, "slug");
         if (await tx.select().from(s.entities).where(and(eq(s.entities.worldId, before.worldId), eq(s.entities.slug, after.slug))).limit(1).then(first)) {
@@ -892,6 +897,17 @@ export class PgStorage implements Storage {
     return campaignId
       ? or(isNull(s.entities.campaignId), eq(s.entities.campaignId, campaignId))!
       : isNull(s.entities.campaignId);
+  }
+
+  /** A parent page: same world, not the page itself, a world page's parent is a world page, and no loop. */
+  private async checkParent(tx: Q, child: Pick<Entity, "id" | "worldId" | "campaignId">, parentId: string): Promise<void> {
+    const parent = await this.requireEntity(tx, parentId);
+    parentRule(child, parent);
+    const seen = new Set<string>([child.id]);
+    for (let p: Entity | undefined = parent; p; p = p.parentId ? await tx.select().from(s.entities).where(eq(s.entities.id, p.parentId)).limit(1).then(first) : undefined) {
+      if (seen.has(p.id)) throw new StorageError("invalid", "a page can't sit inside itself (the parent pages would make a loop)");
+      seen.add(p.id);
+    }
   }
 
   private async requireEntity(tx: Q, id: string): Promise<Entity> {

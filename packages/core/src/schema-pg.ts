@@ -107,6 +107,8 @@ export const entities = pgTable(
     facts: json<Fact[]>("facts").notNull().default(sql`'[]'::jsonb`),
     /** Portrait or picture (SPEC "Images"). */
     image: json<ImageRef>("image"),
+    /** The page this one sits inside (SPEC "Parents and facts"): same world, never a loop. */
+    parentId: text("parent_id"),
   },
   (t) => [uniqueIndex("entities_world_slug").on(t.worldId, t.slug), index("entities_campaign").on(t.campaignId)],
 );

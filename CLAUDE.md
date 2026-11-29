@@ -140,6 +140,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **Gap list Phase 4, images (2026-11-29):** `entities.image` and `worlds.cover` (`ImageRef`: file store `key` `<owner id>/<uuid>.<ext>`, `alt`, `uploadedBy`). Files sit behind `FileStore` (`src/files.ts`: `LocalFileStore`, `images/` next to the SQLite file; `MemoryFileStore` in tests; `supabaseFiles()` in `apps/web/lib/files.ts`, private bucket `images`, setup SQL in `docs/remote.md`); never deleted, so restore works. Web only: `RulesEngine.userSetImage` (PNG/JPEG/WebP, 2 MB; the web app resizes to 1600 px WebP with sharp in `prepareUpload`), `readImage`; served by `app/img/[...key]`. The GM reads only "Has an image". Export: front matter `image: {file, alt}` (load guide `cover`, file `images/_cover.<ext>`), the bytes from `exportImages` go in each export's `images/` folder in the zip; import takes them back (a missing file means no image).
 
+- **Gap list Phase 5, nested pages (2026-11-29; quest lines removed from SPEC.md with Parker's OK):** `entities.parent_id` (same world; a world page can't sit inside a campaign-only page; no loops, checked in `parentRule` plus a chain walk in storage and in `RulesEngine.parentFor`). `create_entity`/`edit_entity` take `parent` (null takes it out); `get_context`/`read_entity` show "Inside: A › B" (`EntityContext.parents`); web `userSetParent`; restore brings the parent back. `WebViews.entity` returns `parents` and `children`: breadcrumbs, an "Inside <page>" sidebar card with the move form (`components/page-place.tsx`), and a Tree layout on the wiki (`?view=tree`). Export: front matter `parent: <slug>`, set after every page exists on import.
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres

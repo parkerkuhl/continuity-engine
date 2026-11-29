@@ -557,6 +557,8 @@ export class RulesEngine {
     knows?: string[];
     /** Quick facts to set (field → value; null or "" clears it). During play they go to the campaign layer. */
     facts?: Record<string, string | null>;
+    /** The page this one sits inside (a reference); null or "" takes it out of its parent. */
+    parent?: string | null;
   }): Promise<Result<EntityPage>> {
     let campaign: Campaign | null = null;
     let world: World | null = null;
@@ -656,14 +658,22 @@ export class RulesEngine {
       facts = merged.value;
     }
 
+    let parentId: string | null | undefined;
+    if (input.parent !== undefined) {
+      const p = await this.parentFor(entity, input.parent, campaign?.id ?? null);
+      if (!p.ok) return p;
+      if (p.value !== entity.parentId) parentId = p.value;
+    }
+
     // In worldbuilding, a changed page goes back through the approval mode.
-    const contentChange = input.summary !== undefined || edits.length > 0 || !!facts;
+    const contentChange = input.summary !== undefined || edits.length > 0 || !!facts || parentId !== undefined;
     const reopen = !campaign && contentChange && entity.status === "confirmed" && pageStatusFor(world!) === "proposed";
     const entityPatch = {
       ...(input.summary !== undefined && { summary: input.summary }),
       ...(input.source !== undefined && input.source !== entity.source && { source: input.source }),
       ...(reopen && { status: "proposed" as const }),
       ...(facts && { facts: facts.facts }),
+      ...(parentId !== undefined && { parentId }),
     };
     if (Object.keys(entityPatch).length) {
       await this.storage.updateEntity(entity.id, entityPatch, AI(`edit_entity ${where}`));
@@ -1117,6 +1127,8 @@ export class RulesEngine {
     sections?: { heading: string; body: string; key?: string; visibility?: "public" | "secret" }[];
     /** Quick facts (field → value), in the page's own layer. */
     facts?: Record<string, string | null>;
+    /** The page this one sits inside (a reference). */
+    parent?: string | null;
   }, opts: { userAccepted?: boolean; byUser?: boolean } = {}): Promise<Result<EntityPage>> {
     const world = await this.storage.getWorld(input.worldId);
     if (!world) return refuse("not_found", `No world ${input.worldId}. Call list_worlds.`);
@@ -1146,6 +1158,12 @@ export class RulesEngine {
       if (!merged.ok) return merged;
       facts = merged.value.facts;
     }
+    let parentId: string | null = null;
+    if (input.parent) {
+      const p = await this.parentFor({ id: "", worldId: world.id, campaignId: input.campaignId ?? null, parentId: null }, input.parent, input.campaignId ?? null);
+      if (!p.ok) return p;
+      parentId = p.value;
+    }
     try {
       return ok(
         await this.storage.createEntity(
@@ -1159,6 +1177,7 @@ export class RulesEngine {
             summary: input.summary ?? "",
             status: opts.userAccepted || opts.byUser ? "confirmed" : pageStatusFor(campaign ?? world),
             facts,
+            parentId,
             sections: (input.sections ?? []).map((s) => {
               // A "To PC" style section on a character becomes the canonical To the PC label.
               const toPc = input.type === "character" && isToPcKey(s.key ?? slugify(s.heading));
@@ -1602,6 +1621,57 @@ export class RulesEngine {
     return ok(await this.storage.updateEntity(entity.id, { facts: merged.value.facts }, { author: "user", reason: "quick facts edited in the web app" }));
   }
 
+  // ================= nested pages (SPEC "Parents and facts") =================
+
+  /**
+   * Resolve a parent reference for `child` (null or "" means no parent): the same world, a world page's parent
+   * must be a world page, and the parent chain may not loop back to the child.
+   */
+  private async parentFor(child: Pick<Entity, "id" | "worldId" | "campaignId" | "parentId">, ref: string | null, campaignId: string | null): Promise<Result<string | null>> {
+    const text = (ref ?? "").trim();
+    if (!text) return ok(null);
+    const r = await this.resolveIn(child.worldId, child.campaignId ?? campaignId, text);
+    if (!r.ok) {
+      const { rule, message, ...extra } = r.refusal;
+      return refuse(rule, `parent: ${message}`, extra);
+    }
+    const parent = r.value;
+    if (parent.id === child.id) return refuse("invalid", "A page can't sit inside itself.");
+    if (parent.campaignId && parent.campaignId !== child.campaignId) {
+      return refuse("invalid", child.campaignId ? `${parent.name} belongs to another campaign.` : `${parent.name} exists only in one campaign, so a world page can't sit inside it.`);
+    }
+    const seen = new Set([child.id]);
+    for (let p: Entity | null = parent; p; p = p.parentId ? await this.storage.getEntity(p.parentId) : null) {
+      if (seen.has(p.id)) return refuse("invalid", `${parent.name} already sits inside ${child.id ? "this page" : "it"}, so that would make a loop.`);
+      seen.add(p.id);
+    }
+    return ok(parent.id);
+  }
+
+  /** The pages above this one, nearest first (a tavern's city, then its region). Rejected or missing parents end the chain. */
+  async parentChain(entity: Pick<Entity, "id" | "parentId">): Promise<Entity[]> {
+    const out: Entity[] = [];
+    const seen = new Set([entity.id]);
+    for (let id = entity.parentId; id && !seen.has(id); ) {
+      const p = await this.storage.getEntity(id);
+      if (!p || p.status === "rejected") break;
+      out.push(p);
+      seen.add(p.id);
+      id = p.parentId;
+    }
+    return out;
+  }
+
+  /** The user moves a page inside another one (web app), or takes it out with null. */
+  async userSetParent(input: { entityId: string; parent: string | null; campaignId?: string | null }): Promise<Result<Entity>> {
+    const entity = await this.storage.getEntity(input.entityId);
+    if (!entity) return refuse("not_found", `No entity ${input.entityId}.`);
+    const p = await this.parentFor(entity, input.parent, input.campaignId ?? null);
+    if (!p.ok) return p;
+    if (p.value === entity.parentId) return refuse("invalid", "Nothing changed.");
+    return ok(await this.storage.updateEntity(entity.id, { parentId: p.value }, { author: "user", reason: p.value ? "moved inside another page in the web app" : "taken out of its parent page in the web app" }));
+  }
+
   // ================= images (SPEC "Images") =================
 
   /**
@@ -1756,10 +1826,11 @@ export class RulesEngine {
       case "entity": {
         if ("fact" in state && !("name" in state)) return refuse("invalid", "That version only recorded who learned a fact; there is nothing to restore.");
         const e = state as unknown as Entity;
+        if (e.parentId && !(await this.storage.getEntity(e.parentId))) e.parentId = null;
         return ok(
           await this.storage.updateEntity(
             v.objectId,
-            { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary, ...(Array.isArray(e.facts) && { facts: e.facts }), ...("image" in e && { image: e.image ?? null }) },
+            { type: e.type, name: e.name, aliases: e.aliases, source: e.source, summary: e.summary, ...(Array.isArray(e.facts) && { facts: e.facts }), ...("image" in e && { image: e.image ?? null }), ...("parentId" in e && { parentId: e.parentId ?? null }) },
             meta,
           ),
         );

@@ -35,6 +35,8 @@ export interface EntityContext {
   secretUpdateIds: Set<string>;
   /** Quick facts that apply in this campaign; `secret` ones go in the GM ONLY block. */
   facts: FactView[];
+  /** The pages this one sits inside, nearest first (a tavern's city, then its region). */
+  parents: Pick<Entity, "id" | "slug" | "name" | "type">[];
 }
 
 export function labelFor(rank: Rank, extra?: string): string | null {
@@ -118,7 +120,16 @@ export async function assembleEntityContext(
     if (pcId && !knowers.includes(pcId)) secretUpdateIds.add(u.id);
   }
   const facts = await describeFacts(storage, entity, campaign.id, pcId);
-  return { entity, items, knows, secretUpdateIds, facts };
+  const parents: EntityContext["parents"] = [];
+  const seen = new Set([entity.id]);
+  for (let id = entity.parentId; id && !seen.has(id); ) {
+    const p = await storage.getEntity(id);
+    if (!p || p.status === "rejected") break;
+    parents.push({ id: p.id, slug: p.slug, name: p.name, type: p.type });
+    seen.add(p.id);
+    id = p.parentId;
+  }
+  return { entity, items, knows, secretUpdateIds, facts, parents };
 }
 
 /** Rulings rank 1 and are always listed first. */

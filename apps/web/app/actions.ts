@@ -209,6 +209,14 @@ export async function setImage(_: ActionState, f: FormData): Promise<ActionState
   return done(f, file === null ? "Image removed." : file ? "Image saved." : "Alt text saved.");
 }
 
+/** Nested pages (SPEC "Nested pages"): put a page inside another page, or (empty) take it out. */
+export async function setParent(_: ActionState, f: FormData): Promise<ActionState> {
+  const parent = (str(f, "parent") ?? "").trim();
+  const r = await (await app()).engine.userSetParent({ entityId: req(f, "entityId"), parent: parent || null, campaignId: str(f, "campaignId") || null });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, parent ? "Moved." : "Taken out of its parent page.");
+}
+
 /** Upgrade an unverified page once the user has checked it (SPEC Phase 0, path C). */
 export async function markCanon(_: ActionState, f: FormData): Promise<ActionState> {
   const r = await (await app()).engine.userEditEntity({ entityId: req(f, "entityId"), patch: { source: "canon" }, reason: "checked by the user" });

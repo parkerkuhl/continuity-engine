@@ -162,7 +162,7 @@ const WRITES: WriteCase[] = [
 
 /** Session and read bookkeeping: not content changes, so no versions row (see CLAUDE.md). */
 /** Private helpers on the class that TypeScript hides but the prototype still lists. */
-const PRIVATE = ["stamp", "write", "scope", "sectionsOf", "newSectionRow", "refreshFts"];
+const PRIVATE = ["stamp", "write", "scope", "sectionsOf", "newSectionRow", "refreshFts", "checkParent"];
 const BOOKKEEPING = ["openSession", "closeSession", "recordReads"];
 const READ_ONLY = /^(get|list|has|resolve|search|dump|close$)/;
 

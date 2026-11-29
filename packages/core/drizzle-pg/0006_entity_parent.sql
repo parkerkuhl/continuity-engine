@@ -1,0 +1,1 @@
+ALTER TABLE "entities" ADD COLUMN "parent_id" text;

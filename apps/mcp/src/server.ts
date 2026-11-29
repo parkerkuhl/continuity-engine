@@ -175,6 +175,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         summary: z.string().default("").describe("the short current-state block read first"),
         sections: z.array(sectionInput).default([]),
         facts: z.record(z.string(), z.string().nullable()).optional().describe("quick facts by field, e.g. {\"age\": \"40\", \"home\": \"Volantis\", \"status\": \"alive\"}. Character: age, home (a page), faction (a page), status (alive, dead, missing, unknown), stance (ally, rival, neutral). Place: region, ruler (pages), population. Faction: leader, base (pages). Item: holder (a page). Event: when, where (a page). Name pages by name or slug; null clears a fact"),
+        parent: z.string().optional().describe("the page this one sits inside, by name or slug (a tavern inside its city, a guild inside its faction)"),
       },
     },
     (a) =>
@@ -189,6 +190,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           summary: a.summary,
           sections: a.sections.map((s) => ({ heading: s.heading, body: s.body, ...(s.key && { key: s.key }), ...(s.visibility && { visibility: s.visibility }) })),
           ...(a.facts && { facts: a.facts }),
+          ...(a.parent && { parent: a.parent }),
         });
         if (!r.ok) return refused(r.refusal);
         const note =
@@ -213,6 +215,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         source: z.enum(["canon", "invention", "unverified"]).optional().describe("e.g. canon once the user confirms an unverified page"),
         sections: z.array(z.object({ key: kebab, heading: z.string().optional(), body: z.string().optional(), visibility: Visibility.optional() })).default([]),
         facts: z.record(z.string(), z.string().nullable()).optional().describe("quick facts by field, e.g. {\"age\": \"40\", \"home\": \"Volantis\", \"status\": \"alive\"}. Character: age, home (a page), faction (a page), status (alive, dead, missing, unknown), stance (ally, rival, neutral). Place: region, ruler (pages), population. Faction: leader, base (pages). Item: holder (a page). Event: when, where (a page). Name pages by name or slug; null clears a fact. During play they go to this campaign; with knows and the PC not among them, they are stored as secret"),
+        parent: z.string().nullable().optional().describe("the page this one sits inside, by name or slug (a tavern inside its city); null takes it out of its parent"),
         knows: z
           .array(z.string())
           .optional()
@@ -236,6 +239,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           sections: a.sections,
           ...(a.knows && { knows: a.knows }),
           ...(a.facts && { facts: a.facts }),
+          ...(a.parent !== undefined && { parent: a.parent }),
         });
         if (!r.ok) return refused(r.refusal);
         const note =

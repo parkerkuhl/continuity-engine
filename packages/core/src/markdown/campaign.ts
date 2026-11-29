@@ -49,7 +49,7 @@ import type { FileStore } from "../files";
 import { applyPageImage, collectImage, imageFm, type ImageFiles, type ImageImport } from "./images-file";
 import { check, escapeBody, heading, sections, splitOptionalFrontMatter } from "./multi";
 import { applyTimeline, checkTimelinePages, EMPTY_TIMELINE, exportTimelineFile, parseTimelineFile, secretPositions, TIMELINE_FILE, type TimelinePlan } from "./timeline-file";
-import { applyWorldImport, entityPath, exportWorld, exportWorldImages, LOAD_GUIDE, planWorldImport, type Files } from "./world";
+import { applyParents, applyWorldImport, checkParents, entityPath, exportWorld, exportWorldImages, LOAD_GUIDE, planWorldImport, type Files } from "./world";
 
 export const CAMPAIGN_FILE = "campaign.md";
 
@@ -168,7 +168,8 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     if (e.campaignId === campaignId) {
       const facts = await exportFacts(storage, e, (f) => f.campaignId === null || f.campaignId === campaignId, slugOf);
       const image = imageFm(e.image, e.slug);
-      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: { ...(Object.keys(knows).length ? { knows } : {}), ...(facts && { facts }), ...(image && { image }) } }));
+      const parent = e.parentId ? (await storage.getEntity(e.parentId))?.slug : undefined;
+      put(`overlays/${entityPath(e)}`, renderEntityPage(page, { campaignId, extra: { ...(parent && { parent }), ...(Object.keys(knows).length ? { knows } : {}), ...(facts && { facts }), ...(image && { image }) } }));
       continue;
     }
     const worldKnows = await knowsOf((await storage.getPage(e.id))!.sections);
@@ -430,6 +431,7 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
     needKeys(knows, pageKeys.get(page.slug!)!, path, "knows");
     checkFacts(page.factsFm, page.type, known, path);
   }
+  checkParents(plan.pages, known);
   const overlaid = new Map<string, string>();
   for (const o of plan.overlays) {
     if (!world.has(o.id)) throw new PageFormatError(o.path, `overlay of "${o.id}", which is not a world page`);
@@ -542,7 +544,7 @@ export async function importCampaign(
   const idOf = new Map<string, string>();
   for (const e of await storage.listEntities(world.id)) idOf.set(e.slug, e.id);
   for (const { page } of plan.pages) {
-    const { factsFm: _facts, imageFm: image, ...input } = page;
+    const { factsFm: _facts, imageFm: image, parentFm: _parent, ...input } = page;
     const created = await storage.createEntity({ ...input, worldId: world.id, campaignId: cid }, meta);
     idOf.set(created.slug, created.id);
     await applyPageImage(storage, opts.images, plan.root, created.id, image, opts.ownerId, meta);
@@ -561,6 +563,7 @@ export async function importCampaign(
       if (holders.length) await storage.addSectionKnowers(await sectionId(slug, key, layer), ids(holders), meta);
     }
   };
+  await applyParents(storage, plan.pages, idOf, meta);
   for (const { page } of plan.pages) await applyFacts(storage, idOf.get(page.slug!)!, page.factsFm, cid, idOf, meta);
   for (const o of plan.overlays) await applyFacts(storage, idOf.get(o.id)!, o.facts, cid, idOf, meta);
   for (const { page, knows } of plan.pages) await addKnowers(page.slug!, knows, "campaign");
