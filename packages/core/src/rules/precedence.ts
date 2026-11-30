@@ -41,8 +41,11 @@ export interface EntityContext {
   folded: { updates: number[]; knows: number[] };
 }
 
-/** In a digest, the newest this many minor updates of a page (and of what it knows) are kept; majors are always kept. */
-export const DIGEST_MINOR = 6;
+/**
+ * In a digest, the newest this many minor updates of each type are kept (per page, and in what a character knows);
+ * majors are always kept. Per type, so a run of small new facts never pushes out an injury healing or a new bond.
+ */
+export const DIGEST_MINOR = 4;
 
 /**
  * Which "current state" an update sets, for a digest: on a page's own list, its newest location and faction-shift
@@ -59,7 +62,7 @@ function stateKey(u: Update, subject: Pick<Entity, "type"> | null): string | nul
 /**
  * The current-state digest of a list of updates (oldest first): state updates behind a newer one of the same kind
  * fold (see `stateKey`); of the rest, every major update, every update parked as a conflict, and the newest
- * DIGEST_MINOR minor ones are kept. Returns the kept ids and the seqs of the rest.
+ * DIGEST_MINOR minor ones of each type are kept. Returns the kept ids and the seqs of the rest.
  */
 export function digestUpdates(updates: Update[], subject: Pick<Entity, "type"> | null): { keep: Set<string>; folded: number[] } {
   const newest = new Map<string, Update>();
@@ -71,8 +74,10 @@ export function digestUpdates(updates: Update[], subject: Pick<Entity, "type"> |
     const k = stateKey(u, subject);
     return !k || newest.get(k) === u || !!u.conflictsWith;
   });
-  const minor = current.filter((u) => u.severity === "minor" && !u.conflictsWith);
-  const recentMinor = new Set(minor.slice(-DIGEST_MINOR).map((u) => u.id));
+  const recentMinor = new Set<string>();
+  const byType = new Map<string, Update[]>();
+  for (const u of current) if (u.severity === "minor" && !u.conflictsWith) byType.set(u.type, [...(byType.get(u.type) ?? []), u]);
+  for (const list of byType.values()) for (const u of list.slice(-DIGEST_MINOR)) recentMinor.add(u.id);
   const keep = new Set(current.filter((u) => u.severity === "major" || !!u.conflictsWith || recentMinor.has(u.id)).map((u) => u.id));
   return { keep, folded: updates.filter((u) => !keep.has(u.id)).map((u) => u.seq) };
 }

@@ -417,12 +417,17 @@ export class RulesEngine {
    * logged scenes. Most-forgotten first.
    */
   async staleThreads(campaign: Campaign): Promise<StaleThread[]> {
-    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt).map((x) => x.loggedAt!);
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt);
+    logged.sort((a, b) => a.chapter - b.chapter || a.number - b.number);
     const out: StaleThread[] = [];
     for (const thread of await this.storage.listThreads(campaign.id, "open")) {
       const versions = await this.storage.listVersions({ objectType: "thread", objectId: thread.id });
-      const last = versions.reduce((m, v) => (v.createdAt > m ? v.createdAt : m), "");
-      const scenesSince = logged.filter((t) => t > last).length;
+      const last = versions.reduce<(typeof versions)[number] | null>((m, v) => (!m || v.createdAt >= m.createdAt ? v : m), null);
+      // A change made in log_scene names its scene in the reason, so "since" counts scenes, not clock ticks.
+      const tag = last?.reason?.match(/^log_scene ch-(\d+)-s(\d+)$/);
+      const scenesSince = tag
+        ? logged.filter((x) => x.chapter > Number(tag[1]) || (x.chapter === Number(tag[1]) && x.number > Number(tag[2]))).length
+        : logged.filter((x) => x.loggedAt! > (last?.createdAt ?? "")).length;
       if (scenesSince >= STALE_THREAD_SCENES) out.push({ thread, scenesSince });
     }
     return out.sort((a, b) => b.scenesSince - a.scenesSince);
@@ -1055,14 +1060,14 @@ export class RulesEngine {
               ...(change.tags && { tags: change.tags }),
               ...(change.state && { state: change.state, resolvedChapter: change.state === "resolved" ? campaign.currentChapter : null }),
             },
-            AI("log_scene"),
+            AI(threadReason(scene)),
           ),
         );
       } else {
         touched.push(
           await this.storage.createThread(
             { campaignId: campaign.id, title: change.title!, bodyMd: change.body ?? "", tags: change.tags ?? [], openedChapter: campaign.currentChapter },
-            AI("log_scene"),
+            AI(threadReason(scene)),
           ),
         );
       }
@@ -2364,6 +2369,9 @@ function findThread(threads: Thread[], q: string): Thread | undefined {
   const partial = threads.filter((t) => t.state === "open" && words.every((w) => t.title.toLowerCase().includes(w)));
   return partial.length === 1 ? partial[0] : undefined;
 }
+
+/** The versions reason for a thread change made in log_scene: names the scene, e.g. "log_scene ch-02-s3". */
+const threadReason = (scene: Scene) => `log_scene ch-${String(scene.chapter).padStart(2, "0")}-s${scene.number}`;
 
 function dedupe(es: Entity[]): Entity[] {
   const seen = new Set<string>();

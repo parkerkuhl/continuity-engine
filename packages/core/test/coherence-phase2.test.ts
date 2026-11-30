@@ -32,21 +32,23 @@ const u = (seq: number, type: Update["type"], severity: Update["severity"], enti
   ({ id: `u${seq}`, seq, type, severity, entityIds, conflictsWith: null, ...extra }) as Update;
 
 describe("Current-state digest", () => {
-  it("keeps the newest location and faction update for a character, every major, conflicts and the newest minor ones", () => {
+  it("keeps the newest location and faction update for a character, every major, conflicts and the newest minor ones of each type", () => {
     const list = [
       u(1, "location", "minor", ["m"]),
       u(2, "location", "major", ["m", "h"]),
       u(3, "death", "major", ["x"]),
       ...Array.from({ length: 8 }, (_, i) => u(4 + i, "new-fact", "minor", ["m"])),
       u(12, "status-change", "minor", ["m"], { conflictsWith: { type: "update", id: "u1" } }),
+      u(16, "status-change", "minor", ["m"]),
       u(13, "location", "minor", ["m"]),
       u(14, "item", "minor", ["m", "ring"]),
       u(15, "item", "minor", ["m", "sword"]),
     ];
     const d = digestUpdates(list, { type: "character" });
-    // #1 and #2 sit behind #13; #4 to #8 are the oldest of eleven current minor updates; a character's item updates all stay.
-    expect(d.folded).toEqual([1, 2, 4, 5, 6, 7, 8]);
-    expect(d.keep.has("u3") && d.keep.has("u12") && d.keep.has("u14") && d.keep.has("u15")).toBe(true);
+    // #1 and #2 sit behind #13; #4 to #7 are the oldest of eight minor new facts; the lone minor status change and a
+    // character's item updates all stay, however many new facts come after them.
+    expect(d.folded).toEqual([1, 2, 4, 5, 6, 7]);
+    expect(["u3", "u12", "u14", "u15", "u16"].every((id) => d.keep.has(id))).toBe(true);
     // On an item's own page, only its newest item update is current.
     expect(digestUpdates([u(1, "item", "minor", ["ring", "m"]), u(2, "item", "minor", ["ring", "h"])], { type: "item" }).folded).toEqual([1]);
   });
