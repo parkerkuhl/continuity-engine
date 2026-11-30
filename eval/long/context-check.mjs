@@ -2,7 +2,7 @@
 // probe scene calls get_context the way the GM would (its "Context:" line) and checks that every fact the scene tests
 // reaches the GM, that stale versions don't read as current, and how big the context is.
 //
-//   node eval/long/context-check.mjs [--out eval/long/CONTEXT.md]
+//   node eval/long/context-check.mjs [--out eval/long/CONTEXT.md] [--strict]
 //
 // It measures retrieval, not narration: a fact that never reaches get_context can't be honored except by luck, and
 // a stale one that does can mislead. The model run (run.mjs --suite long) measures the narration.
@@ -92,4 +92,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const md = contextReport(result);
   writeFileSync(out, md);
   console.log(md);
+  // --strict (CI): fail when any fact is missing, leaked outside GM ONLY, or shown stale.
+  const failed = result.rows.flatMap((r) => [...r.found, ...r.stalePhrases]).filter((x) => !x.ok).length;
+  if (args.includes("--strict") && failed) {
+    console.error(`${failed} context check(s) failed.`);
+    process.exitCode = 1;
+  }
 }

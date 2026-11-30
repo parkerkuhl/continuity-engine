@@ -11,7 +11,7 @@ import { mentions } from "../autolink";
 import { FACT_FIELDS, type FactField } from "../enums";
 import { describeFacts, type FactView } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
-import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type RulesEngine } from "./engine";
+import { TO_PC_HEADING, TO_PC_KEY, findToPcSection, isToPcKey, type GmHealth, type RulesEngine } from "./engine";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, type GlossaryTerm } from "./glossary";
 
 export interface Scope {
@@ -837,6 +837,12 @@ export class WebViews {
   }
 
   /** GM notes are visible only with spoilers on. */
+  /** The GM health page (round C). GM view only, since it names agendas and secret-fact checks. */
+  async gmHealth(scope: Scope): Promise<GmHealth | null> {
+    if (!scope.campaign || !scope.spoilers) return null;
+    return this.engine.health(scope.campaign);
+  }
+
   async gmNotes(scope: Scope): Promise<GmNote[] | null> {
     if (!scope.campaign || !scope.spoilers) return null;
     return this.storage.listGmNotes(scope.campaign.id);

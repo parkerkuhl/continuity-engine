@@ -19,11 +19,13 @@ export const BACKEND = process.env.CONTINUITY_TEST_BACKEND ?? "sqlite";
 const opened: TestStorage[] = [];
 const dropDbs: string[] = [];
 // PGlite instances are heavy, so each test's stores close when it ends.
-afterEach(() => {
-  if (BACKEND !== "sqlite") for (const s of opened.splice(0)) s.close();
+// Wait for each close: a PGlite instance still shutting down while the next test starts can abort with a wasm
+// "unreachable" error (seen on a 2-core CI runner), which vitest reports as an unhandled rejection.
+afterEach(async () => {
+  if (BACKEND !== "sqlite") await Promise.all(opened.splice(0).map((s) => s.close()));
 });
 afterAll(async () => {
-  for (const s of opened.splice(0)) s.close();
+  await Promise.all(opened.splice(0).map((s) => s.close()));
   if (dropDbs.length) {
     const admin = postgres(process.env.CONTINUITY_TEST_PG_URL!, { onnotice: () => {} });
     await new Promise((r) => setTimeout(r, 50));

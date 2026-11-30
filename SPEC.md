@@ -318,7 +318,8 @@ A local Next.js app reading the same SQLite file as the MCP server, through the 
 | Edit confirm | On saving a fact change: "Retcon (always true)" or "Change from now on" |
 | Review queue | Proposed updates, conflicts pinned on top; approve, edit, reject each; bulk-approve all minor updates. Pages the AI drafted, approve or reject each (a world has its own queue for Phase 0) |
 | Campaign dashboard | Settings, approval mode and severity policy, spoiler toggle, PC sheet, open threads, chapter summaries, rulings, and a Voice section where the user reads and edits the voice anchor (sample, profile, interior level, avoid list; voice rulings listed) |
-| GM notes | Story design, clocks and twists, visible only with spoilers on |
+| GM notes | Story design, clocks, twists and off-screen agendas, visible only with spoilers on |
+| GM health | What the GM's bookkeeping has left undone, from stored data only, visible only with spoilers on: standing continuity checks (the newest death, item and faction-shift updates against quick facts, and the last scene's cast), an unlogged scene, logged scenes and updates with no story time, threads gone quiet, recurring characters with no voice card or agenda, characters with no To the PC label, the review backlog, how many updates supersede or were superseded or retracted, and the voice audit count |
 | Cast | Characters the PC has met: To the PC label, faction, stance and status from quick facts, the latest status change, last scene seen and scene count; player view applied |
 | Story so far | Chapter and scene summaries in order, readable and printable |
 | Glossary | A world's glossary terms A to Z, with search |

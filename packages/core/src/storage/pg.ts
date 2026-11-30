@@ -157,8 +157,9 @@ export class PgStorage implements Storage {
     return new PgStorage(db, close);
   }
 
-  close(): void {
-    void this.closeDb?.();
+  /** Closes the connection. Returns a promise so callers that open many stores (tests) can wait for it to finish. */
+  close(): Promise<void> {
+    return this.closeDb?.() ?? Promise.resolve();
   }
 
   /** Run `fn` and record its single version row in one transaction. */
@@ -738,7 +739,7 @@ export class PgStorage implements Storage {
 
   async recordReads(sessionId: string, entityIds: string[]): Promise<void> {
     if (!entityIds.length) return;
-    this.db.transaction(async (tx) => {
+    await this.db.transaction(async (tx) => {
       const session = await tx.select().from(s.sessions).where(eq(s.sessions.id, sessionId)).limit(1).then(first);
       if (!session) throw new StorageError("not_found", `session ${sessionId} not found`);
       if (session.closedAt) throw new StorageError("closed", `session ${sessionId} is closed`);

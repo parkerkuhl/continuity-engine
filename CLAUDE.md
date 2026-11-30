@@ -59,7 +59,7 @@ apps/web   (Next.js, M5)           ─┼─> packages/core ──> SQLite (bett
 | --- | --- |
 | `lib/server.ts` | The one `RulesEngine` + `WebViews` per process, on `CONTINUITY_DB`; world and campaign scopes |
 | `app/actions.ts` | Server actions; each calls `RulesEngine` or `WebViews` only |
-| `app/` | Routes: `/` home, `/w/[worldId]` world wiki (plus `review` for drafted pages), `/c/[campaignId]` dashboard, `wiki`, `e/[slug]`, `review`, `gm`, plus `timeline` under both a world and a campaign |
+| `app/` | Routes: `/` home, `/w/[worldId]` world wiki (plus `review` for drafted pages), `/c/[campaignId]` dashboard, `wiki`, `e/[slug]`, `review`, `gm`, `health`, plus `timeline` under both a world and a campaign |
 | `components/` | App shell (dark sidebar; top bar with search and the Player view / GM view spoiler switch), wiki browser, entity view, inline editor with the edit-confirm dialog, update cards. Styling follows Parker's UI design: tokens in `app/globals.css`, Inter and Source Serif 4 self-hosted via @fontsource |
 | `e2e/run.mjs` | Browser run of the M5 acceptance checks and the M6 page review against the real MCP server and `next start` |
 
@@ -84,7 +84,7 @@ apps/web   (Next.js, M5)           ─┼─> packages/core ──> SQLite (bett
 
 ```
 pnpm install
-pnpm test          # all packages
+pnpm test          # all packages (CI: .github/workflows/ci.yml also runs test:pglite and the long context check)
 pnpm typecheck
 pnpm --filter @continuity/core db:generate   # after changing src/schema.ts
 pnpm --filter @continuity/mcp build          # bundle the MCP server for Claude Desktop
@@ -153,6 +153,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 - **Coherence round A (2026-11-30, Parker asked for all eight "help Claude" ideas; SPEC updated):** `log_scene` no longer refuses updates or `secrets_learned` about unread pages: the cast and place count as read, other unread pages are stored, recorded as read and returned as `unread_page` checks (`unreadChecks`: summary and public quick facts, secret facts in GM ONLY); `edit_entity` keeps the read rule. `log_scene` `next` (`present`, `place`, `threads`) appends the next scene's `get_context` after `---`. NPC voice cards: a character's public `voice` section (`findVoiceSection`, a few variant keys) renders first as "Speaks like" and sits in the character outline after Personality; `RulesEngine.missingVoice` (characters other than the PC in `VOICE_CARD_SCENES` (3) or more logged scenes with no card) shows in `open_campaign`. `RulesEngine.amendLog` (MCP `amend_log`): retracts AI updates logged this session (status `retconned`; the update it superseded goes back to confirmed) and corrects the last scene if logged this session; refuses user updates and earlier sessions. Tests: `test/coherence-round-a.test.ts`, round A block in `apps/mcp/test/coherence.test.ts`.
 
 - **Coherence round B (2026-11-30; SPEC updated):** leak check: `log_scene` returns `possible_leak` checks (GM ONLY) when the scene summary or an update the PC knows repeats `LEAK_WORDS` (4) words in a row, two not stopwords (`sharedPhrase`), from a secret section or update the PC doesn't know about a page in the scene, or a secret quick fact's whole value (`containsPhrase`); the secrets come from `RulesEngine.secretItems`, shared with `who_knows`. NPC agendas: GM note kind `agenda` keyed by the character's slug; `get_context` returns `agendas` for characters present (GM ONLY), `close_chapter` returns `agendas` and `missingAgendas` (characters other than the PC in `AGENDA_SCENES` (3) or more logged scenes with none, GM ONLY); the web GM screen lists them as Off-screen agendas. Pacing: `get_context` `pacing` (chapter, scene, `avgChapterScenes` of closed chapters, `sinceMajor`, `samePlace`, the campaign's `pacing` setting), rendered as one line under "## Pacing". Tests: `test/coherence-round-b.test.ts`, round B block in `apps/mcp/test/coherence.test.ts`.
+
+- **Coherence round C (2026-11-30; SPEC updated):** GM health page `/c/[id]/health` (nav "GM health", GM view only): `RulesEngine.health` (`GmHealth`: standing checks from `updateChecks` on every live death and the newest item and faction-shift update per page plus `presenceChecks` on the last logged scene, deduped by kind and page; unlogged scene; scenes and updates missing story time; quiet threads; `missingVoice`, `missingAgendas`, `missingToPc`; update counts; voice audit count) via `WebViews.gmHealth`. CI: `.github/workflows/ci.yml` runs typecheck, `pnpm test`, core `test:pglite`, the MCP build and `eval/long/context-check.mjs --strict` (exits 1 if any probe fact is missing, leaked or stale). Tests: `test/coherence-round-c.test.ts`.
 
 Acceptance checks:
 

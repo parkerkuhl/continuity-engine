@@ -82,6 +82,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
         <NavLink href={base} exact>
           Campaign settings
         </NavLink>
+        <NavLink href={`${base}/health`}>GM health</NavLink>
         <NavLink href={`${base}/gm`}>
           GM notes
           {!scope!.spoilers && (
