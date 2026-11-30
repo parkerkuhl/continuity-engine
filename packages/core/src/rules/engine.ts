@@ -37,7 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
-import { presenceChecks, updateChecks, type ContinuityCheck } from "./checks";
+import { presenceChecks, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
 import type {
@@ -54,6 +54,7 @@ import type {
   NewUpdate,
   Ruling,
   Scene,
+  ScenePatch,
   Section,
   Session,
   Storage,
@@ -227,6 +228,8 @@ export interface CampaignOpened {
   missingToPc: Pick<Entity, "id" | "slug" | "name">[];
   /** Open threads nobody has touched for STALE_THREAD_SCENES or more logged scenes. */
   staleThreads: StaleThread[];
+  /** Recurring characters with no voice card yet, with how many logged scenes they were in. */
+  missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
   /** The story's "now": the latest logged scene's story time, or the campaign's as-of moment. */
   storyNow: string | null;
 }
@@ -338,6 +341,19 @@ export const STALE_THREAD_SCENES = 6;
  * so during play it is always written in the campaign layer, even on a world character.
  */
 export const TO_PC_KEY = "to-the-pc";
+
+/**
+ * A character's voice card (coherence round A): how they speak, a few verbal habits and one sample line. A section
+ * like any other; `get_context` shows it first, and `open_campaign` lists recurring characters without one.
+ */
+export const VOICE_KEY = "voice";
+const VOICE_VARIANTS = new Set(["voice", "voice-card", "speech", "how-they-speak", "speaks-like", "manner-of-speech"]);
+/** A character in this many logged scenes should have a voice card. */
+export const VOICE_CARD_SCENES = 3;
+
+export function findVoiceSection<S extends { key: string; visibility?: string }>(sections: S[]): S | undefined {
+  return sections.find((x) => x.key === VOICE_KEY && x.visibility !== "secret") ?? sections.find((x) => VOICE_VARIANTS.has(x.key) && x.visibility !== "secret");
+}
 export const TO_PC_HEADING = "To the PC";
 
 /**
@@ -402,6 +418,7 @@ export class RulesEngine {
       missingToPc: await this.missingToPc(campaign),
       staleThreads: await this.staleThreads(campaign),
       storyNow: await this.storyNow(campaign),
+      missingVoice: await this.missingVoice(campaign),
     });
   }
 
@@ -431,6 +448,25 @@ export class RulesEngine {
       if (scenesSince >= STALE_THREAD_SCENES) out.push({ thread, scenesSince });
     }
     return out.sort((a, b) => b.scenesSince - a.scenesSince);
+  }
+
+  /**
+   * Recurring characters (other than the PC, in VOICE_CARD_SCENES or more logged scenes) whose page has no voice card:
+   * a `voice` section on how they speak. Most-seen first.
+   */
+  async missingVoice(campaign: Campaign): Promise<{ entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[]> {
+    const pc = await this.pcEntity(campaign);
+    const counts = new Map<string, number>();
+    for (const sc of await this.storage.listScenes(campaign.id)) if (sc.loggedAt) for (const id of new Set(sc.presentEntityIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const out: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[] = [];
+    for (const [id, scenes] of counts) {
+      if (scenes < VOICE_CARD_SCENES || id === pc?.id) continue;
+      const e = await this.storage.getEntity(id);
+      if (!e || e.type !== "character" || e.status === "rejected") continue;
+      const page = await this.storage.getPage(e.id, { campaignId: campaign.id });
+      if (!findVoiceSection(page?.sections ?? [])?.bodyMd.trim()) out.push({ entity: { id: e.id, slug: e.slug, name: e.name }, scenes });
+    }
+    return out.sort((a, b) => b.scenes - a.scenes);
   }
 
   /** Characters other than the PC whose page has no "To the PC" section in this campaign. */
@@ -931,6 +967,9 @@ export class RulesEngine {
       if (!r.ok) return r;
       place = r.value;
     }
+    // Everyone in the scene and its place count as read: the GM just narrated them.
+    const inScene = new Set([...present.value.map((e) => e.id), ...(place ? [place.id] : [])]);
+    const unreadPages = new Map<string, Entity>();
 
     // Thread and PC sheet changes are checked up front too; a bad one refuses the whole call.
     const threadPlan: { existing: Thread | null; change: z.infer<typeof ThreadChange> }[] = [];
@@ -979,8 +1018,7 @@ export class RulesEngine {
       }
       const r = await this.resolve(campaign, p.data.entity!);
       if (!r.ok) return r;
-      const read = await this.requireRead(input.sessionId, r.value);
-      if (!read.ok) return read;
+      if (!inScene.has(r.value.id) && !(await this.storage.hasRead(input.sessionId, r.value.id))) unreadPages.set(r.value.id, r.value);
       if (p.data.fact) {
         const fact = effectiveFacts(r.value, campaign.id).find((f) => f.field === p.data.fact);
         if (!fact) return refuse("not_found", `${r.value.slug} has no quick fact "${p.data.fact}".`, { ref: r.value.slug });
@@ -1006,11 +1044,12 @@ export class RulesEngine {
     }
 
     // Check every update before writing anything, so a refusal never depends on write order.
-    const prepared: ({ ok: true; value: NewUpdate & { forcedMajor: boolean; tagTypes: TagTypes } } | { ok: false; refusal: Refusal })[] = [];
+    const prepared: ({ ok: true; value: NewUpdate & { forcedMajor: boolean; tagTypes: TagTypes; unread: Entity[] } } | { ok: false; refusal: Refusal })[] = [];
     const storyTime = input.storyTime?.trim() || null;
     for (const raw of input.updates) {
       const p = await this.prepareUpdate(campaign, input.sessionId, raw);
       if (p.ok && storyTime && !p.value.storyTime) p.value.storyTime = storyTime;
+      if (p.ok) for (const e of p.value.unread) if (!inScene.has(e.id)) unreadPages.set(e.id, e);
       prepared.push(p);
     }
 
@@ -1036,7 +1075,7 @@ export class RulesEngine {
         results.push({ index, ok: false, refusal: p.refusal });
         continue;
       }
-      const { forcedMajor, tagTypes, ...newUpdate } = p.value;
+      const { forcedMajor, tagTypes, unread: _unread, ...newUpdate } = p.value;
       const update = await this.storage.createUpdate({ ...newUpdate, sceneId: scene.id }, AI("log_scene"));
       // A confirmed update that replaces another retires it, as approving a proposed one does.
       if (update.status === "confirmed" && update.supersedesId) {
@@ -1111,7 +1150,9 @@ export class RulesEngine {
       voiceAuditDue = count % VOICE_AUDIT_SCENES === 0;
     }
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    await this.storage.recordReads(input.sessionId, [...inScene, ...unreadPages.keys()]);
     const checks = await presenceChecks(this.storage, campaign, present.value, place, pcId);
+    checks.push(...(await unreadChecks(this.storage, campaign, [...unreadPages.values()], pcId)));
     for (const x of results) if (x.ok) checks.push(...(await updateChecks(this.storage, campaign, x.update, pcId)));
     return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks });
   }
@@ -1121,7 +1162,7 @@ export class RulesEngine {
     campaign: Campaign,
     sessionId: string,
     raw: UpdateInput,
-  ): Promise<{ ok: true; value: NewUpdate & { forcedMajor: boolean; tagTypes: TagTypes } } | { ok: false; refusal: Refusal }> {
+  ): Promise<{ ok: true; value: NewUpdate & { forcedMajor: boolean; tagTypes: TagTypes; unread: Entity[] } } | { ok: false; refusal: Refusal }> {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return refuse("invalid", `Update: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
     const u = parsed.data;
@@ -1153,10 +1194,10 @@ export class RulesEngine {
       tagTypes[r.value.slug] = r.value.type;
     }
 
-    for (const e of entities.value) {
-      const read = await this.requireRead(sessionId, e);
-      if (!read.ok) return read;
-    }
+    // An update about a page not read this session is kept, not refused (coherence round A): logScene marks it
+    // read and returns a check with the page's current state, so the GM confirms the update fits.
+    const unread: Entity[] = [];
+    for (const e of entities.value) if (!(await this.storage.hasRead(sessionId, e.id))) unread.push(e);
 
     // Forced-major types
     const forcedMajor = FORCED_MAJOR_TYPES.has(u.type) && u.severity !== "major";
@@ -1199,7 +1240,79 @@ export class RulesEngine {
       knows: knows.value.map((e) => e.id),
       forcedMajor,
       tagTypes,
+      unread,
     });
+  }
+
+  /**
+   * The GM fixing its own mistakes (coherence round A, SPEC `amend_log`): `retract` takes back AI updates logged in
+   * this session (status `retconned`; an update it had superseded comes back), and `scene` corrects the last logged
+   * scene if it was logged in this session. Anything older, or written by the user, is refused with what to do
+   * instead. Every rule is checked before anything is written.
+   */
+  async amendLog(input: {
+    sessionId: string;
+    retract?: { seq: number; reason: string }[];
+    scene?: { summary?: string; present?: string[]; place?: string | null; storyTime?: string | null };
+  }): Promise<Result<{ retracted: Update[]; restored: Update[]; scene: Scene | null }>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { session, campaign } = open.value;
+    if (!input.retract?.length && !input.scene) return refuse("invalid", "Nothing to amend: pass retract (update numbers) or scene (fields of the last logged scene).");
+    const thisSession = (sc: Scene | null | undefined) => !!sc?.loggedAt && sc.loggedAt >= session.openedAt;
+    const scenes = await this.storage.listScenes(campaign.id);
+    const plan: Update[] = [];
+    for (const r of input.retract ?? []) {
+      if (!r.reason?.trim()) return refuse("invalid", `Give a reason for retracting #${r.seq}.`);
+      const u = await this.storage.getUpdateBySeq(campaign.id, r.seq);
+      if (!u) return refuse("not_found", `There is no update #${r.seq} in this campaign.`);
+      if (u.author === "user") return refuse("invalid", `Update #${r.seq} was written by the user. Only the user can take it back; log a new update with supersedes if the story changed.`);
+      if (u.status !== "confirmed" && u.status !== "proposed") return refuse("invalid", `Update #${r.seq} is already ${u.status}.`);
+      if (!thisSession(scenes.find((x) => x.id === u.sceneId))) {
+        return refuse("invalid", `Update #${r.seq} was logged in an earlier session, so it may already be part of the story. Log a new update with supersedes: ${r.seq} instead, or ask the user to retcon it.`);
+      }
+      plan.push(u);
+    }
+    let scenePatch: ScenePatch | null = null;
+    let last: Scene | null = null;
+    if (input.scene) {
+      last = [...scenes].filter((x) => x.loggedAt).sort((a, b) => b.chapter - a.chapter || b.number - a.number)[0] ?? null;
+      if (!last) return refuse("not_found", "No scene has been logged yet.");
+      if (!thisSession(last)) return refuse("invalid", `The last logged scene (ch-${String(last.chapter).padStart(2, "0")}-s${last.number}) was logged in an earlier session. Ask the user before changing it.`);
+      scenePatch = {};
+      if (input.scene.summary !== undefined) {
+        if (!input.scene.summary.trim()) return refuse("invalid", "A scene summary can't be empty.");
+        scenePatch.summaryMd = input.scene.summary;
+      }
+      if (input.scene.present) {
+        const p = await this.resolveAll(campaign, input.scene.present);
+        if (!p.ok) return p;
+        scenePatch.presentEntityIds = p.value.map((e) => e.id);
+      }
+      if (input.scene.place !== undefined) {
+        if (input.scene.place === null) scenePatch.placeEntityId = null;
+        else {
+          const r = await this.resolve(campaign, input.scene.place);
+          if (!r.ok) return r;
+          scenePatch.placeEntityId = r.value.id;
+        }
+      }
+      if (input.scene.storyTime !== undefined) scenePatch.storyTime = input.scene.storyTime?.trim() || null;
+      if (!Object.keys(scenePatch).length) return refuse("invalid", "Pass at least one of summary, present, place or story_time for the scene.");
+    }
+
+    const retracted: Update[] = [];
+    const restored: Update[] = [];
+    for (const u of plan) {
+      const reason = input.retract!.find((r) => r.seq === u.seq)!.reason.trim();
+      retracted.push(await this.storage.updateUpdate(u.id, { status: "retconned" }, AI(`amend_log: retracted #${u.seq}: ${reason}`)));
+      if (u.supersedesId) {
+        const old = await this.storage.getUpdate(u.supersedesId);
+        if (old?.status === "superseded") restored.push(await this.storage.updateUpdate(old.id, { status: "confirmed" }, AI(`amend_log: #${u.seq} retracted, so #${old.seq} stands again`)));
+      }
+    }
+    const scene = last && scenePatch ? await this.storage.updateScene(last.id, scenePatch, AI("amend_log")) : null;
+    return ok({ retracted, restored, scene });
   }
 
   /** A ruling made in play, stored verbatim. Top precedence. */

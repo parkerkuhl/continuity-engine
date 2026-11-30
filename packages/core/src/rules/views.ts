@@ -53,7 +53,7 @@ export interface ReviewScene {
  * and an outline slot the page lacks shows as empty, ready to write. Keys are slugified headings.
  */
 export const OUTLINES: Record<Entity["type"], string[]> = {
-  character: ["Background", "Appearance", "Personality", "Wants", "Relationships", "Inventory"],
+  character: ["Background", "Appearance", "Personality", "Voice", "Wants", "Relationships", "Inventory"],
   place: ["Description", "History", "Notable people", "Dangers"],
   faction: ["Overview", "Goals", "Leadership", "Members", "Resources", "Rivals"],
   item: ["Description", "History", "Properties", "Current holder"],

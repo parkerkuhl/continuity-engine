@@ -150,7 +150,7 @@ describe("M6: edit_entity while building the world, and source upgrades", () => 
 });
 
 describe("M6: log_scene records a secret the PC learns", () => {
-  it("writes the knowledge row, shows the section in the player view, and refuses public or unread sections", async () => {
+  it("writes the knowledge row, shows the section in the player view, and refuses public sections and unknown knowers", async () => {
     const base = await setup();
     const ents = await seed(base.storage, base.world.id);
     const engine = new RulesEngine(base.storage);
@@ -168,9 +168,6 @@ describe("M6: log_scene records a secret the PC learns", () => {
 
     const shown = async () => (await views.entity(await scope(), "rickard-snow"))!.page.sections.map((s) => s.key);
     expect(await shown()).not.toContain("hiding");
-
-    const unread = await engine.logScene({ sessionId: sid, summary: "Rickard confides.", present: ["rickard-snow", "asha-reed"], updates: [], secretsLearned: [{ entity: "rickard-snow", section: "hiding", by: ["asha-reed"] }] });
-    expect(!unread.ok && unread.refusal.rule).toBe("read_before_write");
 
     await engine.getContext({ sessionId: sid, present: ["rickard-snow", "asha-reed"] });
     const pub = await engine.logScene({ sessionId: sid, summary: "x", present: ["rickard-snow"], updates: [], secretsLearned: [{ entity: "rickard-snow", section: "wants", by: ["asha-reed"] }] });

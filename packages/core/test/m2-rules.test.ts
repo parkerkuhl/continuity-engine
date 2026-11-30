@@ -64,11 +64,20 @@ describe("Rule: read before write", () => {
     expect(r.refusal.message).toContain('read_entity("rickard-snow")');
   });
 
-  it("refused: an update to an unread entity is refused and nothing of it is stored", async () => {
+  it("allowed: an update to a page not read this session is stored with an unread_page check, and the page counts as read", async () => {
+    const g = await game();
+    const r = await g.engine.logScene({ sessionId: g.sessionId, summary: "A scene.", present: ["rickard-snow"], updates: [fact({ entities: ["golden-company"] })] });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.value.results[0]!.ok).toBe(true);
+    expect(r.value.checks).toEqual([expect.objectContaining({ kind: "unread_page", entity: expect.objectContaining({ slug: "golden-company" }), secret: false })]);
+    const edit = await g.engine.editEntity({ sessionId: g.sessionId, entity: "golden-company", sections: [{ key: "aims", body: "Gold first." }] });
+    expect(edit.ok).toBe(true);
+  });
+
+  it("allowed: characters present and the place count as read for log_scene", async () => {
     const g = await game();
     const res = await logOne(g, fact());
-    expect(res).toMatchObject({ ok: false, refusal: { rule: "read_before_write", ref: "rickard-snow" } });
-    expect(await g.storage.listUpdates(g.campaign.id)).toEqual([]);
+    expect(res.ok).toBe(true);
   });
 
   it("refused: reads from an earlier session don't count", async () => {
@@ -499,7 +508,7 @@ describe("Acceptance: a write refused by a rule changes nothing in storage", () 
       sessionId: g.sessionId,
       summary: "Retreat.",
       present: ["rickard-snow"],
-      updates: [fact({ body: "Kept." }), fact({ entities: ["golden-company"], body: "Unread entity.", knows: ["volantis"] })],
+      updates: [fact({ body: "Kept." }), fact({ entities: ["no-such-person"], body: "Unknown entity.", knows: ["volantis"] })],
     });
     if (!r.ok) throw new Error();
     expect(r.value.results.map((x) => x.ok)).toEqual([true, false]);
