@@ -37,6 +37,44 @@ export interface EntityContext {
   facts: FactView[];
   /** The pages this one sits inside, nearest first (a tavern's city, then its region). */
   parents: Pick<Entity, "id" | "slug" | "name" | "type">[];
+  /** With `digest`: the seqs of older updates left out of `items` and `knows` (read_entity shows them all). */
+  folded: { updates: number[]; knows: number[] };
+}
+
+/** In a digest, the newest this many minor updates of a page (and of what it knows) are kept; majors are always kept. */
+export const DIGEST_MINOR = 6;
+
+/**
+ * Which "current state" an update sets, for a digest: on a page's own list, its newest location and faction-shift
+ * update (and, for an item, its newest item update) is the current one, so older ones fold. Anything else, or a
+ * list not about one page (what a character knows), folds a state update only behind a newer one about the same pages.
+ */
+function stateKey(u: Update, subject: Pick<Entity, "type"> | null): string | null {
+  if (u.type !== "location" && u.type !== "faction-shift" && u.type !== "item") return null;
+  if (!subject) return `${u.type}:${[...u.entityIds].sort().join(",")}`;
+  if (u.type === "item") return subject.type === "item" ? u.type : null;
+  return subject.type === "character" ? u.type : null;
+}
+
+/**
+ * The current-state digest of a list of updates (oldest first): state updates behind a newer one of the same kind
+ * fold (see `stateKey`); of the rest, every major update, every update parked as a conflict, and the newest
+ * DIGEST_MINOR minor ones are kept. Returns the kept ids and the seqs of the rest.
+ */
+export function digestUpdates(updates: Update[], subject: Pick<Entity, "type"> | null): { keep: Set<string>; folded: number[] } {
+  const newest = new Map<string, Update>();
+  for (const u of updates) {
+    const k = stateKey(u, subject);
+    if (k) newest.set(k, u);
+  }
+  const current = updates.filter((u) => {
+    const k = stateKey(u, subject);
+    return !k || newest.get(k) === u || !!u.conflictsWith;
+  });
+  const minor = current.filter((u) => u.severity === "minor" && !u.conflictsWith);
+  const recentMinor = new Set(minor.slice(-DIGEST_MINOR).map((u) => u.id));
+  const keep = new Set(current.filter((u) => u.severity === "major" || !!u.conflictsWith || recentMinor.has(u.id)).map((u) => u.id));
+  return { keep, folded: updates.filter((u) => !keep.has(u.id)).map((u) => u.seq) };
 }
 
 export function labelFor(rank: Rank, extra?: string): string | null {
@@ -76,6 +114,7 @@ export async function assembleEntityContext(
   campaign: Campaign,
   entity: Entity,
   pcId: string | null = null,
+  opts: { digest?: boolean } = {},
 ): Promise<EntityContext> {
   const items: ContextItem[] = [];
 
@@ -101,7 +140,9 @@ export async function assembleEntityContext(
     }
   }
 
-  const updates = await storage.listUpdates(campaign.id, { entityId: entity.id, status: [...LIVE] });
+  const allUpdates = await storage.listUpdates(campaign.id, { entityId: entity.id, status: [...LIVE] });
+  const digest = opts.digest ? digestUpdates(allUpdates, entity) : null;
+  const updates = digest ? allUpdates.filter((u) => digest.keep.has(u.id)) : allUpdates;
   for (const u of updates) {
     const rank = updateRank(u);
     const label = labelFor(rank, u.conflictsWith ? "PROPOSED, IN CONFLICT (parked for review; the confirmed fact stands)" : undefined);
@@ -111,14 +152,22 @@ export async function assembleEntityContext(
 
   items.sort((a, b) => a.rank - b.rank); // stable: keeps page order and seq order within a rank
 
-  const knows: Update[] = [];
+  let knows: Update[] = [];
   const secretUpdateIds = new Set(items.flatMap((i) => (i.kind === "update" && i.secret ? [i.update.id] : [])));
+  const knowerSets = new Map<string, string[]>();
   for (const u of await storage.listUpdates(campaign.id, { status: [...LIVE] })) {
     const knowers = await storage.listKnowers("update", u.id);
     if (!knowers.includes(entity.id)) continue;
     knows.push(u);
-    if (pcId && !knowers.includes(pcId)) secretUpdateIds.add(u.id);
+    knowerSets.set(u.id, knowers);
   }
+  let foldedKnows: number[] = [];
+  if (opts.digest) {
+    const d = digestUpdates(knows, null);
+    foldedKnows = d.folded;
+    knows = knows.filter((u) => d.keep.has(u.id));
+  }
+  for (const u of knows) if (pcId && !knowerSets.get(u.id)!.includes(pcId)) secretUpdateIds.add(u.id);
   const facts = await describeFacts(storage, entity, campaign.id, pcId);
   const parents: EntityContext["parents"] = [];
   const seen = new Set([entity.id]);
@@ -129,7 +178,7 @@ export async function assembleEntityContext(
     seen.add(p.id);
     id = p.parentId;
   }
-  return { entity, items, knows, secretUpdateIds, facts, parents };
+  return { entity, items, knows, secretUpdateIds, facts, parents, folded: { updates: digest?.folded ?? [], knows: foldedKnows } };
 }
 
 /** Rulings rank 1 and are always listed first. */

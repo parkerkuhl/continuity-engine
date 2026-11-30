@@ -1,0 +1,1 @@
+ALTER TABLE `scenes` ADD `story_time` text;

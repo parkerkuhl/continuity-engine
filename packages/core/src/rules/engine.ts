@@ -203,6 +203,8 @@ export interface ChapterClosed {
   clocks: GmNote[];
   voiceAuditDue: boolean;
   scenesSinceAudit: number | null;
+  /** Open threads left alone for a while: pay them off, move them, or resolve them. */
+  staleThreads: StaleThread[];
 }
 
 export interface CampaignOpened {
@@ -223,6 +225,16 @@ export interface CampaignOpened {
   warnings: string[];
   /** Characters (other than the PC) with no "To the PC" line in this campaign yet, so the GM can fill them in. */
   missingToPc: Pick<Entity, "id" | "slug" | "name">[];
+  /** Open threads nobody has touched for STALE_THREAD_SCENES or more logged scenes. */
+  staleThreads: StaleThread[];
+  /** The story's "now": the latest logged scene's story time, or the campaign's as-of moment. */
+  storyNow: string | null;
+}
+
+/** An open thread left alone for a while, with how many logged scenes have passed since it last changed. */
+export interface StaleThread {
+  thread: Thread;
+  scenesSince: number;
 }
 
 export interface SceneContext {
@@ -234,8 +246,8 @@ export interface SceneContext {
   /** Glossary terms named in what this context returns (SPEC `get_context`); `secret` ones go in GM ONLY. */
   glossary: GlossaryTerm[];
   warnings: string[];
-  /** Where the story left off: the campaign's as-of moment and the last logged scenes, newest first. */
-  recap: { asOf: string | null; recent: SceneRef[] };
+  /** Where the story left off: the story's "now", the campaign's as-of moment, and the last logged scenes, newest first. */
+  recap: { now: string | null; asOf: string | null; recent: SceneRef[] };
   /** Open threads in play: the ones asked for by name, plus every open thread tagged with someone or somewhere in the scene. */
   threads: { thread: Thread; why: string }[];
   /** For each returned entity (by id): the last logged scene it shared with the PC (for a place: the last scene there), or null. */
@@ -318,6 +330,8 @@ export const VOICE_AUDIT_EVERY = 6;
 export const VOICE_AUDIT_SCENES = 4;
 /** How many logged scenes `get_context` returns as "where we left off". */
 export const RECAP_SCENES = 2;
+/** An open thread untouched for this many logged scenes is flagged in open_campaign and close_chapter. */
+export const STALE_THREAD_SCENES = 6;
 
 /**
  * The section that says who a character is to the PC, such as "Older brother". It belongs to one playthrough,
@@ -386,7 +400,32 @@ export class RulesEngine {
       unloggedScene,
       warnings: unloggedScene ? [unloggedWarning(unloggedScene)] : [],
       missingToPc: await this.missingToPc(campaign),
+      staleThreads: await this.staleThreads(campaign),
+      storyNow: await this.storyNow(campaign),
     });
+  }
+
+  /** The story's "now": the story time of the latest logged scene that has one, else the campaign's as-of moment. */
+  async storyNow(campaign: Campaign): Promise<string | null> {
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt && x.storyTime);
+    logged.sort((a, b) => b.chapter - a.chapter || b.number - a.number);
+    return logged[0]?.storyTime ?? campaign.asOfStoryTime ?? null;
+  }
+
+  /**
+   * Open threads whose last change (their newest `versions` row) is older than the last STALE_THREAD_SCENES
+   * logged scenes. Most-forgotten first.
+   */
+  async staleThreads(campaign: Campaign): Promise<StaleThread[]> {
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt).map((x) => x.loggedAt!);
+    const out: StaleThread[] = [];
+    for (const thread of await this.storage.listThreads(campaign.id, "open")) {
+      const versions = await this.storage.listVersions({ objectType: "thread", objectId: thread.id });
+      const last = versions.reduce((m, v) => (v.createdAt > m ? v.createdAt : m), "");
+      const scenesSince = logged.filter((t) => t > last).length;
+      if (scenesSince >= STALE_THREAD_SCENES) out.push({ thread, scenesSince });
+    }
+    return out.sort((a, b) => b.scenesSince - a.scenesSince);
   }
 
   /** Characters other than the PC whose page has no "To the PC" section in this campaign. */
@@ -546,7 +585,7 @@ export class RulesEngine {
     await this.storage.recordReads(input.sessionId, all.map((e) => e.id));
     const entities = [];
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
-    for (const e of all) entities.push(await assembleEntityContext(this.storage, campaign, e, pcId));
+    for (const e of all) entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
     const texts = [
       ...rulings.map((r) => r.text),
@@ -592,7 +631,7 @@ export class RulesEngine {
       voiceAnchor: await this.storage.getVoiceAnchor(campaign.id),
       glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
       warnings,
-      recap: { asOf: campaign.asOfStoryTime ?? null, recent },
+      recap: { now: await this.storyNow(campaign), asOf: campaign.asOfStoryTime ?? null, recent },
       threads,
       lastWithPc,
       checks: await presenceChecks(this.storage, campaign, present.value, place, pcId),
@@ -873,6 +912,8 @@ export class RulesEngine {
     pcChanges?: Record<string, unknown>;
     /** Secret sections a character learned in the scene; the PC learning one shows it in the player view. */
     secretsLearned?: SecretLearned[];
+    /** When the scene happens in the story. Moves the campaign's "now"; updates without their own story time take it. */
+    storyTime?: string;
   }): Promise<Result<SceneLogged>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
@@ -961,7 +1002,12 @@ export class RulesEngine {
 
     // Check every update before writing anything, so a refusal never depends on write order.
     const prepared: ({ ok: true; value: NewUpdate & { forcedMajor: boolean; tagTypes: TagTypes } } | { ok: false; refusal: Refusal })[] = [];
-    for (const raw of input.updates) prepared.push(await this.prepareUpdate(campaign, input.sessionId, raw));
+    const storyTime = input.storyTime?.trim() || null;
+    for (const raw of input.updates) {
+      const p = await this.prepareUpdate(campaign, input.sessionId, raw);
+      if (p.ok && storyTime && !p.value.storyTime) p.value.storyTime = storyTime;
+      prepared.push(p);
+    }
 
     let scene = await this.unloggedScene(campaign.id);
     if (!scene) {
@@ -974,6 +1020,7 @@ export class RulesEngine {
         presentEntityIds: present.value.map((e) => e.id),
         placeEntityId: place?.id ?? scene.placeEntityId,
         loggedAt: new Date().toISOString(),
+        ...(storyTime && { storyTime }),
       },
       AI("log_scene"),
     );
@@ -986,6 +1033,13 @@ export class RulesEngine {
       }
       const { forcedMajor, tagTypes, ...newUpdate } = p.value;
       const update = await this.storage.createUpdate({ ...newUpdate, sceneId: scene.id }, AI("log_scene"));
+      // A confirmed update that replaces another retires it, as approving a proposed one does.
+      if (update.status === "confirmed" && update.supersedesId) {
+        const old = await this.storage.getUpdate(update.supersedesId);
+        if (old && (old.status === "confirmed" || old.status === "proposed")) {
+          await this.storage.updateUpdate(old.id, { status: "superseded" }, AI(`log_scene: superseded by #${update.seq}`));
+        }
+      }
       results.push({ index, ok: true, update, status: update.status, forcedMajor, tagTypes });
     }
 
@@ -1605,6 +1659,7 @@ export class RulesEngine {
       clocks,
       voiceAuditDue: !!anchor && anchor.scenesSinceAudit >= VOICE_AUDIT_EVERY,
       scenesSinceAudit: anchor?.scenesSinceAudit ?? null,
+      staleThreads: await this.staleThreads(campaign),
     });
   }
 
