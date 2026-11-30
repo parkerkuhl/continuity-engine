@@ -238,6 +238,20 @@ export interface CampaignOpened {
   storyNow: string | null;
 }
 
+/** What `RulesEngine.health` returns for the GM health page. */
+export interface GmHealth {
+  loggedScenes: number;
+  missingStoryTime: Scene[];
+  unloggedScene: Scene | null;
+  missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  missingAgendas: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  missingToPc: Pick<Entity, "id" | "slug" | "name">[];
+  staleThreads: StaleThread[];
+  updates: { live: number; proposed: number; superseding: number; superseded: number; retracted: number; missingStoryTime: number };
+  voice: { scenesSinceAudit: number; every: number } | null;
+  checks: ContinuityCheck[];
+}
+
 /** An open thread left alone for a while, with how many logged scenes have passed since it last changed. */
 export interface StaleThread {
   thread: Thread;
@@ -515,6 +529,57 @@ export class RulesEngine {
       .filter((r) => !have.has(r.entity.slug))
       .map((r) => ({ entity: { id: r.entity.id, slug: r.entity.slug, name: r.entity.name }, scenes: r.scenes }));
     return { agendas, missing };
+  }
+
+  /**
+   * GM health (round C): what play has left undone, from stored data only. Logged scenes without a story time, an
+   * unlogged scene, recurring characters with no voice card or agenda, characters with no To the PC label, threads
+   * gone quiet, the review backlog, how often updates supersede, the voice audit count, and standing continuity
+   * checks (the newest death, item and faction-shift updates against quick facts, and the last scene's cast).
+   */
+  async health(campaign: Campaign): Promise<GmHealth> {
+    const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    const scenes = (await this.storage.listScenes(campaign.id)).sort((a, b) => a.chapter - b.chapter || a.number - b.number);
+    const logged = scenes.filter((x) => x.loggedAt);
+    const updates = await this.storage.listUpdates(campaign.id);
+    const live = updates.filter((u) => u.status === "confirmed" || u.status === "proposed");
+    const checks: ContinuityCheck[] = [];
+    const newest = new Map<string, (typeof live)[number]>();
+    for (const u of live) {
+      if (u.type === "death") checks.push(...(await updateChecks(this.storage, campaign, u, pcId)));
+      else if (u.type === "item" || u.type === "faction-shift") for (const id of u.entityIds) { const k = `${u.type}:${id}`; if ((newest.get(k)?.seq ?? -1) < u.seq) newest.set(k, u); }
+    }
+    for (const u of new Set(newest.values())) checks.push(...(await updateChecks(this.storage, campaign, u, pcId)));
+    const last = logged.at(-1);
+    if (last) {
+      const present: Entity[] = [];
+      for (const id of last.presentEntityIds) { const e = await this.storage.getEntity(id); if (e) present.push(e); }
+      const place = last.placeEntityId ? await this.storage.getEntity(last.placeEntityId) : null;
+      checks.push(...(await presenceChecks(this.storage, campaign, present, place, pcId)));
+    }
+    const seen = new Set<string>();
+    const standing = checks.filter((c) => { const k = `${c.kind}:${c.entity.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    const anchor = await this.storage.getVoiceAnchor(campaign.id);
+    const ag = await this.agendas(campaign);
+    return {
+      loggedScenes: logged.length,
+      missingStoryTime: logged.filter((x) => !x.storyTime?.trim()),
+      unloggedScene: await this.unloggedScene(campaign.id),
+      missingVoice: await this.missingVoice(campaign),
+      missingAgendas: ag.missing,
+      missingToPc: await this.missingToPc(campaign),
+      staleThreads: await this.staleThreads(campaign),
+      updates: {
+        live: live.length,
+        proposed: live.filter((u) => u.status === "proposed").length,
+        superseding: live.filter((u) => u.supersedesId).length,
+        superseded: updates.filter((u) => u.status === "superseded").length,
+        retracted: updates.filter((u) => u.status === "retconned").length,
+        missingStoryTime: live.filter((u) => !u.storyTime?.trim()).length,
+      },
+      voice: anchor ? { scenesSinceAudit: anchor.scenesSinceAudit, every: VOICE_AUDIT_SCENES } : null,
+      checks: standing,
+    };
   }
 
   /** Characters other than the PC whose page has no "To the PC" section in this campaign. */

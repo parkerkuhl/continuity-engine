@@ -1,0 +1,35 @@
+# Runs on every push and pull request: typecheck, the test suites (core on SQLite and on PGlite, MCP and the rest),
+# and the long-campaign context check (no API key needed), which fails the run if a tested fact stops reaching the GM.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Tests (SQLite)
+        run: pnpm test
+      - name: Core tests (Postgres via PGlite)
+        run: pnpm --filter @continuity/core test:pglite
+      - name: Build the MCP server
+        run: pnpm --filter @continuity/mcp build
+      - name: Long-campaign context check
+        run: node eval/long/context-check.mjs --out "$RUNNER_TEMP/CONTEXT.md" --strict

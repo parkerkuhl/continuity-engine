@@ -12,6 +12,7 @@ The short test (`eval/`) starts every scene fresh from chapter 1, so it can't ca
 ```
 pnpm --filter @continuity/mcp build
 node eval/long/context-check.mjs                  # retrieval check, writes eval/long/CONTEXT.md
+node eval/long/context-check.mjs --strict         # same, exits 1 if any check fails (CI runs this)
 export EVAL_ANTHROPIC_API_KEY=...                 # for the model run only
 node eval/run.mjs --suite long --arm both         # writes eval/runs/long-<stamp>/
 node eval/score.mjs eval/runs/long-<stamp>        # writes eval/long/RESULTS.md
