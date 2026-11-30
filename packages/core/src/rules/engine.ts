@@ -37,7 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
-import { presenceChecks, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
+import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
 import type {
@@ -206,6 +206,10 @@ export interface ChapterClosed {
   scenesSinceAudit: number | null;
   /** Open threads left alone for a while: pay them off, move them, or resolve them. */
   staleThreads: StaleThread[];
+  /** Off-screen agendas to advance: what each character did while the PC wasn't looking. GM only. */
+  agendas: { note: GmNote; entity: Entity | null }[];
+  /** Recurring characters with no agenda yet. */
+  missingAgendas: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
 }
 
 export interface CampaignOpened {
@@ -257,6 +261,25 @@ export interface SceneContext {
   lastWithPc: Record<string, SceneRef | null>;
   /** Continuity checks against quick facts (SPEC "Continuity checks"). */
   checks: ContinuityCheck[];
+  /** Off-screen agendas of the characters present (GM notes of kind `agenda`). GM only. */
+  agendas: { entity: Pick<Entity, "id" | "slug" | "name">; note: GmNote }[];
+  /** Where the scene sits in the story's rhythm, from logged scenes only. */
+  pacing: Pacing;
+}
+
+/** The pacing line in get_context. Counts are of logged scenes; null where there is nothing to count yet. */
+export interface Pacing {
+  chapter: number;
+  /** This scene's number in the chapter. */
+  scene: number;
+  /** Average number of logged scenes in a closed chapter. */
+  avgChapterScenes: number | null;
+  /** Logged scenes since the last one with a major update (0: the last scene had one). */
+  sinceMajor: number | null;
+  /** How many of the latest logged scenes in a row were at this scene's place. */
+  samePlace: number;
+  /** The campaign's pacing setting from intake, if any. */
+  setting: string | null;
 }
 
 /** A logged scene with its place's name, for recaps. */
@@ -347,6 +370,8 @@ export const TO_PC_KEY = "to-the-pc";
  * like any other; `get_context` shows it first, and `open_campaign` lists recurring characters without one.
  */
 export const VOICE_KEY = "voice";
+/** Recurring characters (this many logged scenes) without an off-screen agenda are listed at close_chapter. */
+export const AGENDA_SCENES = 3;
 const VOICE_VARIANTS = new Set(["voice", "voice-card", "speech", "how-they-speak", "speaks-like", "manner-of-speech"]);
 /** A character in this many logged scenes should have a voice card. */
 export const VOICE_CARD_SCENES = 3;
@@ -455,18 +480,41 @@ export class RulesEngine {
    * a `voice` section on how they speak. Most-seen first.
    */
   async missingVoice(campaign: Campaign): Promise<{ entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[]> {
-    const pc = await this.pcEntity(campaign);
-    const counts = new Map<string, number>();
-    for (const sc of await this.storage.listScenes(campaign.id)) if (sc.loggedAt) for (const id of new Set(sc.presentEntityIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
     const out: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[] = [];
-    for (const [id, scenes] of counts) {
-      if (scenes < VOICE_CARD_SCENES || id === pc?.id) continue;
-      const e = await this.storage.getEntity(id);
-      if (!e || e.type !== "character" || e.status === "rejected") continue;
+    for (const { entity: e, scenes } of await this.recurringCharacters(campaign, VOICE_CARD_SCENES)) {
       const page = await this.storage.getPage(e.id, { campaignId: campaign.id });
       if (!findVoiceSection(page?.sections ?? [])?.bodyMd.trim()) out.push({ entity: { id: e.id, slug: e.slug, name: e.name }, scenes });
     }
-    return out.sort((a, b) => b.scenes - a.scenes);
+    return out;
+  }
+
+  /** Characters other than the PC in at least `min` logged scenes, most-seen first. */
+  private async recurringCharacters(campaign: Campaign, min: number): Promise<{ entity: Entity; scenes: number }[]> {
+    const pc = await this.pcEntity(campaign);
+    const counts = new Map<string, number>();
+    for (const sc of await this.storage.listScenes(campaign.id)) if (sc.loggedAt) for (const id of new Set(sc.presentEntityIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const out: { entity: Entity; scenes: number }[] = [];
+    for (const [id, scenes] of counts) {
+      if (scenes < min || id === pc?.id) continue;
+      const e = await this.storage.getEntity(id);
+      if (e && e.type === "character" && e.status !== "rejected") out.push({ entity: e, scenes });
+    }
+    return out.sort((a, b) => b.scenes - a.scenes || a.entity.name.localeCompare(b.entity.name));
+  }
+
+  /**
+   * Off-screen agendas (GM notes of kind `agenda`, keyed by the character's slug) with their characters, and the
+   * recurring characters (AGENDA_SCENES or more logged scenes) who have none yet. Nudged at close_chapter.
+   */
+  async agendas(campaign: Campaign): Promise<{ agendas: { note: GmNote; entity: Entity | null }[]; missing: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[] }> {
+    const notes = (await this.storage.listGmNotes(campaign.id)).filter((n) => n.kind === "agenda");
+    const agendas: { note: GmNote; entity: Entity | null }[] = [];
+    for (const note of notes) agendas.push({ note, entity: await this.storage.getEntityBySlug(campaign.worldId, note.key) });
+    const have = new Set(notes.map((n) => n.key));
+    const missing = (await this.recurringCharacters(campaign, AGENDA_SCENES))
+      .filter((r) => !have.has(r.entity.slug))
+      .map((r) => ({ entity: { id: r.entity.id, slug: r.entity.slug, name: r.entity.name }, scenes: r.scenes }));
+    return { agendas, missing };
   }
 
   /** Characters other than the PC whose page has no "To the PC" section in this campaign. */
@@ -676,7 +724,41 @@ export class RulesEngine {
       threads,
       lastWithPc,
       checks: await presenceChecks(this.storage, campaign, present.value, place, pcId),
+      agendas: await this.presentAgendas(campaign, present.value),
+      pacing: await this.pacing(campaign, scene, place),
     });
+  }
+
+  private async presentAgendas(campaign: Campaign, present: Entity[]): Promise<SceneContext["agendas"]> {
+    const notes = (await this.storage.listGmNotes(campaign.id)).filter((n) => n.kind === "agenda");
+    const out: SceneContext["agendas"] = [];
+    for (const e of present) {
+      const note = notes.find((n) => n.key === e.slug);
+      if (note && e.type === "character") out.push({ entity: { id: e.id, slug: e.slug, name: e.name }, note });
+    }
+    return out;
+  }
+
+  /** The pacing line: chapter and scene number, chapter length so far, scenes since a major turn, and a place run. */
+  private async pacing(campaign: Campaign, scene: Scene, place: Entity | null): Promise<Pacing> {
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt && x.id !== scene.id);
+    logged.sort((a, b) => b.chapter - a.chapter || b.number - a.number);
+    const closed = (await this.storage.listChapters(campaign.id)).filter((c) => c.closedAt);
+    const sizes = closed.map((c) => logged.filter((x) => x.chapter === c.number).length).filter((n) => n > 0);
+    const majors = new Set(
+      (await this.storage.listUpdates(campaign.id, { status: ["confirmed", "proposed"] })).filter((u) => u.severity === "major" && u.sceneId).map((u) => u.sceneId!),
+    );
+    const at = logged.findIndex((x) => majors.has(x.id));
+    let samePlace = 0;
+    if (place) while (samePlace < logged.length && logged[samePlace]!.placeEntityId === place.id) samePlace++;
+    return {
+      chapter: scene.chapter,
+      scene: scene.number,
+      avgChapterScenes: sizes.length ? Math.round((sizes.reduce((a, b) => a + b, 0) / sizes.length) * 10) / 10 : null,
+      sinceMajor: at === -1 ? null : at,
+      samePlace,
+      setting: campaign.settings?.pacing?.trim() || null,
+    };
   }
 
   private async sceneRef(scene: Scene): Promise<SceneRef> {
@@ -722,24 +804,54 @@ export class RulesEngine {
         pcKnows: everyone || (!!pc && ids.includes(pc.id)),
         known: character ? everyone || ids.includes(character.id) || character.id === subject.id : null,
       });
-    const page = await this.storage.getPage(subject.id, { campaignId: campaign.id });
-    for (const sec of page?.sections ?? []) {
-      if (sec.visibility !== "secret") continue;
-      const ids = await this.storage.listKnowers("section", sec.id);
-      add("section", `Secret section "${sec.heading}"`, sec.bodyMd, ids, false, await names(ids));
-    }
-    for (const f of await describeFacts(this.storage, subject, campaign.id, pc?.id ?? null)) {
-      if (f.fact.visibility !== "secret") continue;
-      const ids = await this.storage.listKnowers("fact", f.fact.id);
-      add("fact", `Secret quick fact ${f.label}`, f.text, ids, false, await names(ids));
-    }
-    for (const u of await this.storage.listUpdates(campaign.id, { entityId: subject.id, status: ["confirmed", "proposed"] })) {
-      const ids = await this.storage.listKnowers("update", u.id);
-      add("update", `Update #${u.seq} (${u.type}${u.status === "proposed" ? ", proposed" : ""})`, u.bodyMd, ids, false, await names(ids));
-    }
+    for (const it of await this.secretItems(campaign, subject, pc?.id ?? null)) add(it.kind, it.label, it.text, it.knowers, false, await names(it.knowers));
     const words = (input.about ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
     const kept = words.length ? items.filter((i) => words.some((w) => `${i.label} ${i.text}`.toLowerCase().includes(w))) : items;
     return ok({ subject, character, pc, items: kept });
+  }
+
+  /** A page's secret sections, secret quick facts and live updates, each with its knowers' ids. Used by who_knows and the leak check. */
+  private async secretItems(campaign: Campaign, subject: Entity, pcId: string | null): Promise<{ kind: "section" | "fact" | "update"; id: string; label: string; text: string; knowers: string[] }[]> {
+    const out: { kind: "section" | "fact" | "update"; id: string; label: string; text: string; knowers: string[] }[] = [];
+    const page = await this.storage.getPage(subject.id, { campaignId: campaign.id });
+    for (const sec of page?.sections ?? []) {
+      if (sec.visibility !== "secret") continue;
+      out.push({ kind: "section", id: sec.id, label: `Secret section "${sec.heading}"`, text: sec.bodyMd, knowers: await this.storage.listKnowers("section", sec.id) });
+    }
+    for (const f of await describeFacts(this.storage, subject, campaign.id, pcId)) {
+      if (f.fact.visibility !== "secret") continue;
+      out.push({ kind: "fact", id: f.fact.id, label: `Secret quick fact ${f.label}`, text: f.text, knowers: await this.storage.listKnowers("fact", f.fact.id) });
+    }
+    for (const u of await this.storage.listUpdates(campaign.id, { entityId: subject.id, status: ["confirmed", "proposed"] })) {
+      out.push({ kind: "update", id: u.id, label: `Update #${u.seq} (${u.type}${u.status === "proposed" ? ", proposed" : ""})`, text: u.bodyMd, knowers: await this.storage.listKnowers("update", u.id) });
+    }
+    return out;
+  }
+
+  /**
+   * Leak check (SPEC "Continuity checks"): wording the PC can see (the scene summary and updates the PC knows) that
+   * repeats a phrase from something about the scene's pages the PC doesn't know. Built from stored text only.
+   */
+  private async leakChecks(campaign: Campaign, pages: Entity[], shown: { label: string; text: string }[], skip: Set<string>, pcId: string | null): Promise<ContinuityCheck[]> {
+    if (!pcId) return [];
+    const out: ContinuityCheck[] = [];
+    for (const e of pages) {
+      for (const it of await this.secretItems(campaign, e, pcId)) {
+        if (skip.has(it.id) || it.knowers.includes(pcId)) continue;
+        for (const s of shown) {
+          const phrase = it.kind === "fact" ? containsPhrase(s.text, it.text) : sharedPhrase(s.text, it.text);
+          if (!phrase) continue;
+          out.push({
+            kind: "possible_leak",
+            entity: { id: e.id, slug: e.slug, name: e.name },
+            secret: true,
+            text: `${s.label} repeats "${phrase}" from ${e.name}'s ${it.label.charAt(0).toLowerCase()}${it.label.slice(1)}, which the PC doesn't know. If the PC didn't learn it, reword it (amend_log); if they did, name the PC in secrets_learned or the update's knows.`,
+          });
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /** Every term on the world's Glossary page, with this campaign's sections when given (secret ones marked). */
@@ -1154,6 +1266,12 @@ export class RulesEngine {
     const checks = await presenceChecks(this.storage, campaign, present.value, place, pcId);
     checks.push(...(await unreadChecks(this.storage, campaign, [...unreadPages.values()], pcId)));
     for (const x of results) if (x.ok) checks.push(...(await updateChecks(this.storage, campaign, x.update, pcId)));
+    const stored = results.flatMap((x) => (x.ok ? [x.update] : []));
+    const shown = [{ label: "The scene summary", text: input.summary }];
+    for (const u of stored) if (pcId && (await this.storage.listKnowers("update", u.id)).includes(pcId)) shown.push({ label: `Update #${u.seq}`, text: u.bodyMd });
+    const leakPages = new Map<string, Entity>([...present.value, ...(place ? [place] : [])].map((e) => [e.id, e]));
+    for (const u of stored) for (const id of u.entityIds) if (!leakPages.has(id)) { const e = await this.storage.getEntity(id); if (e) leakPages.set(id, e); }
+    checks.push(...(await this.leakChecks(campaign, [...leakPages.values()], shown, new Set(stored.map((u) => u.id)), pcId)));
     return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks });
   }
 
@@ -1763,6 +1881,7 @@ export class RulesEngine {
       if (e) refresh.push({ entity: e, updates: updates.filter((u) => u.entityIds.includes(id)).length });
     }
     const clocks = (await this.storage.listGmNotes(campaign.id)).filter((n) => n.kind === "clock");
+    const ag = await this.agendas(campaign);
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     const chapter = await this.storage.createChapter(
       { campaignId: campaign.id, number, title: input.title, summaryMd: input.summary, closedAt: new Date().toISOString() },
@@ -1778,6 +1897,8 @@ export class RulesEngine {
       voiceAuditDue: !!anchor && anchor.scenesSinceAudit >= VOICE_AUDIT_EVERY,
       scenesSinceAudit: anchor?.scenesSinceAudit ?? null,
       staleThreads: await this.staleThreads(campaign),
+      agendas: ag.agendas,
+      missingAgendas: ag.missing,
     });
   }
 

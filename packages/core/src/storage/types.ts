@@ -287,7 +287,7 @@ export interface Chapter {
 export interface GmNote {
   id: string;
   campaignId: string;
-  kind: "design" | "clock" | "twist" | "ending" | "setup" | "motif";
+  kind: "design" | "clock" | "twist" | "ending" | "setup" | "motif" | "agenda";
   key: string;
   bodyMd: string;
   data: Record<string, unknown> | null;

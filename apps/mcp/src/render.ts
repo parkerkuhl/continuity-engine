@@ -8,6 +8,7 @@ import type {
   CampaignOpened,
   ChangeGroup,
   ChapterClosed,
+  Pacing,
   ContextItem,
   Entity,
   EntityContext,
@@ -202,6 +203,8 @@ export function renderContext(c: SceneContext): string {
     if (c.recap.asOf && c.recap.asOf !== c.recap.now) lines.push(`The campaign began: ${c.recap.asOf}`);
     for (const r of c.recap.recent) lines.push(`- ${sceneRef(r)}${r.scene.storyTime ? ` (${r.scene.storyTime})` : ""}: ${r.scene.summaryMd.replace(/\n+/g, " ")}`);
   }
+  lines.push("", "## Pacing", pacingLine(c.pacing, c.entities.find((x) => x.entity.type === "place" && c.pacing.samePlace > 0)?.entity.name ?? null));
+  if (c.agendas.length) secret.push("### Off-screen agendas of those present (what they want and are doing now)", ...c.agendas.map((a) => `- **${a.entity.name}**: ${a.note.bodyMd.replace(/\n+/g, " ")}`));
   if (c.threads.length) lines.push("", "## Threads in play", ...c.threads.map(({ thread: t, why }) => `- **${t.title}** (${why}): ${t.bodyMd.replace(/\n+/g, " ")}`));
   if (c.rulings.length) lines.push("", "## Rulings (top precedence)", ...c.rulings.map((r) => `- "${r.text}"`));
   if (c.voiceAnchor) {
@@ -343,6 +346,15 @@ export function renderImport(r: ImportReport): string {
   return lines.join("\n");
 }
 
+/** One line on where the scene sits in the story's rhythm. */
+export function pacingLine(p: Pacing, placeName: string | null): string {
+  const parts = [`Chapter ${p.chapter}, scene ${p.scene}${p.avgChapterScenes !== null ? ` (closed chapters ran ${p.avgChapterScenes} scenes on average)` : ""}.`];
+  parts.push(p.sinceMajor === null ? "No major turn logged yet." : p.sinceMajor === 0 ? "The last scene had a major turn." : `Last major turn: ${p.sinceMajor} scene(s) ago.`);
+  if (placeName && p.samePlace >= 2) parts.push(`${p.samePlace} scenes in a row at ${placeName}.`);
+  if (p.setting) parts.push(`Pacing setting: ${p.setting}.`);
+  return parts.join(" ");
+}
+
 export function renderChapterClosed(r: ChapterClosed): string {
   const lines = [`# Chapter ${r.chapter.number} closed: ${r.chapter.title}`, "Work through this checklist now:"];
   lines.push(
@@ -357,6 +369,11 @@ export function renderChapterClosed(r: ChapterClosed): string {
   );
   if (r.staleThreads.length) lines.push("", "## Threads gone quiet (plan where each comes back, or resolve it in log_scene thread_changes)", ...staleLines(r.staleThreads));
   lines.push("", "## Voice audit", r.voiceAuditDue ? `- [ ] Due (${r.scenesSinceAudit} scenes since the last one).` : "- Not due.");
+  if (r.agendas.length || r.missingAgendas.length) {
+    lines.push("", "---", GM_ONLY, "### Advance off-screen agendas (gm_write kind agenda, key the character's slug): what did each do this chapter while the PC wasn't looking?");
+    for (const a of r.agendas) lines.push(`- [ ] ${a.entity?.name ?? a.note.key}: ${a.note.bodyMd.replace(/\n+/g, " ")}`);
+    if (r.missingAgendas.length) lines.push("", "### Recurring characters with no agenda yet (give each one)", ...r.missingAgendas.map((m) => `- [ ] ${m.entity.name} (${m.entity.slug}, ${m.scenes} scenes)`));
+  }
   return lines.join("\n");
 }
 
