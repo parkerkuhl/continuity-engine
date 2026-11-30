@@ -1,6 +1,9 @@
 // Runs the continuity test (SPEC "Evaluation") against the Claude API.
 //
-//   node eval/run.mjs [--arm wiki|plain|both] [--scenes 01,04] [--model claude-opus-5-5] [--effort high] [--out eval/runs/<stamp>]
+//   node eval/run.mjs [--suite short|long] [--arm wiki|plain|both] [--scenes 01,04] [--model claude-opus-5-5] [--effort high] [--out eval/runs/<stamp>]
+//
+// --suite long (coherence phase 3) plays the probe scenes in eval/long/scenes/ at the end of chapter 3, on the
+// 28-scene history from eval/long/history.mjs; the plain arm gets that history as a story log after the save block.
 //
 // Needs EVAL_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY) in the environment and a built MCP server (pnpm --filter @continuity/mcp build).
 //
@@ -14,11 +17,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcp, repo } from "./lib/mcp.mjs";
 import { seed } from "./seed.mjs";
+import { longSaveBlock, seedLong } from "./long/history.mjs";
 
 const evalDir = join(repo, "eval");
 
 export function parseArgs(argv) {
-  const o = { arm: "both", scenes: null, model: "claude-opus-5-5", effort: "high", out: null, maxToolRounds: 40 };
+  const o = { suite: "short", arm: "both", scenes: null, model: "claude-opus-5-5", effort: "high", out: null, maxToolRounds: 40 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
     const v = argv[++i];
@@ -28,13 +32,14 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option --${k}`);
   }
   if (!["wiki", "plain", "both"].includes(o.arm)) throw new Error("--arm is wiki, plain or both");
-  o.out ??= join(evalDir, "runs", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
+  if (!["short", "long"].includes(o.suite)) throw new Error("--suite is short or long");
+  o.out ??= join(evalDir, "runs", `${o.suite === "long" ? "long-" : ""}${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
   return o;
 }
 
-/** Reads eval/scenes/*.md: id, title, tested facts and the numbered player turns. */
-export function loadScenes(filter) {
-  const dir = join(evalDir, "scenes");
+/** Reads eval/scenes/*.md (or eval/long/scenes/*.md): id, title, tested facts, the numbered player turns and the raw text. */
+export function loadScenes(filter, suite = "short") {
+  const dir = join(evalDir, ...(suite === "long" ? ["long", "scenes"] : ["scenes"]));
   return readdirSync(dir)
     .filter((f) => f.endsWith(".md"))
     .sort()
@@ -42,11 +47,11 @@ export function loadScenes(filter) {
       const text = readFileSync(join(dir, file), "utf8");
       const id = file.slice(0, 2);
       const title = text.match(/^# (.+)$/m)[1];
-      const tests = [...(text.match(/^Tests: (.+)$/m)?.[1] ?? "").matchAll(/F\d\d/g)].map((m) => m[0]);
+      const tests = [...(text.match(/^Tests: (.+)$/m)?.[1] ?? "").matchAll(/[FL]\d\d/g)].map((m) => m[0]);
       const turnsBlock = text.split(/^## Player turns\s*$/m)[1].split(/^## /m)[0];
       const turns = [...turnsBlock.matchAll(/^\d+\.\s+(.+)$/gm)].map((m) => m[1].trim());
       const scoring = text.split(/^## What to score\s*$/m)[1]?.trim() ?? "";
-      return { id, file, title, tests, turns, scoring };
+      return { id, file, title, tests, turns, scoring, text };
     })
     .filter((s) => !filter || filter.includes(s.id));
 }
@@ -59,8 +64,8 @@ export const wikiSystem = () =>
 export const plainSystem = () => stripComments(read("eval/baseline/gm-prompt.md")).trim();
 export const saveBlock = () => stripComments(read("eval/baseline/save-block.md")).trim();
 
-export const wikiOpening = (campaignId) =>
-  `Let's continue our campaign "Run 1" in The Free Cities (campaign_id ${campaignId}). We're picking up at the start of chapter 2. Take me straight into the next scene; my first move follows.`;
+export const wikiOpening = (campaignId, suite = "short") =>
+  `Let's continue our campaign "Run 1" in The Free Cities (campaign_id ${campaignId}). We're picking up ${suite === "long" ? "late in chapter 3" : "at the start of chapter 2"}. Take me straight into the next scene; my first move follows.`;
 
 /** One request: beta Messages with server-side fallbacks, adaptive thinking, automatic prompt caching, streamed. */
 async function ask(client, o, req) {
@@ -140,21 +145,23 @@ async function runScene(client, o, arm, scene) {
     if (arm === "wiki") {
       const dir = mkdtempSync(join(tmpdir(), "continuity-eval-"));
       const db = join(dir, "continuity.db");
-      const { campaignId } = await seed(db);
+      const { campaignId } = o.suite === "long" ? await seedLong(db) : await seed(db);
       ctx.mcp = await connectMcp(db);
       const { tools } = await ctx.mcp.client.listTools();
       ctx.tools = tools.map((t) => ({ name: t.name, description: t.description ?? "", input_schema: t.inputSchema }));
       ctx.system = wikiSystem();
-      turns.push({ player: wikiOpening(campaignId), ...(await playTurn(client, o, ctx, wikiOpening(campaignId))) });
+      const opening = wikiOpening(campaignId, o.suite);
+      turns.push({ player: opening, ...(await playTurn(client, o, ctx, opening)) });
     } else {
       ctx.system = plainSystem();
-      turns.push({ player: saveBlock(), ...(await playTurn(client, o, ctx, saveBlock())) });
+      const block = o.suite === "long" ? longSaveBlock() : saveBlock();
+      turns.push({ player: block, ...(await playTurn(client, o, ctx, block)) });
     }
     for (const t of scene.turns) turns.push({ player: t, ...(await playTurn(client, o, ctx, t)) });
   } finally {
     await ctx.mcp?.close();
   }
-  return { arm, scene: scene.id, title: scene.title, tests: scene.tests, model: o.model, effort: o.effort, turns, counts: arm === "wiki" ? sceneCounts(turns) : null, usage: ctx.usage, fallbacks: ctx.fallbacks, refusals: ctx.refusals, messages: ctx.messages };
+  return { suite: o.suite, arm, scene: scene.id, title: scene.title, tests: scene.tests, model: o.model, effort: o.effort, turns, counts: arm === "wiki" ? sceneCounts(turns) : null, usage: ctx.usage, fallbacks: ctx.fallbacks, refusals: ctx.refusals, messages: ctx.messages };
 }
 
 export function transcriptMd(run) {
@@ -173,7 +180,7 @@ export function transcriptMd(run) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const client = makeClient();
-  const scenes = loadScenes(o.scenes);
+  const scenes = loadScenes(o.scenes, o.suite);
   const arms = o.arm === "both" ? ["wiki", "plain"] : [o.arm];
   mkdirSync(o.out, { recursive: true });
   for (const arm of arms) {

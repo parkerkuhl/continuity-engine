@@ -2,6 +2,8 @@
 //
 //   node eval/score.mjs eval/runs/<stamp> [--model claude-opus-5-5]
 //
+// A run of `run.mjs --suite long` is scored against eval/long/facts.md and writes eval/long/RESULTS.md instead.
+//
 // A judge model reads each scene's narration (never the tool calls, so the wiki arm gets no credit for what it read
 // but didn't use) and scores every fact the scene tests as honored, violated or not_tested, with a short quote.
 // Its verdicts land in <run>/scores.json; review them against the transcripts before trusting RESULTS.md.
@@ -11,10 +13,10 @@ import { join } from "node:path";
 import { repo } from "./lib/mcp.mjs";
 import { loadScenes } from "./run.mjs";
 
-/** The fact table rows of eval/facts.md, by id. */
-export function loadFacts() {
+/** The fact table rows of eval/facts.md (or eval/long/facts.md), by id. */
+export function loadFacts(suite = "short") {
   const facts = {};
-  for (const m of readFileSync(join(repo, "eval/facts.md"), "utf8").matchAll(/^\| (F\d\d) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)) {
+  for (const m of readFileSync(join(repo, suite === "long" ? "eval/long/facts.md" : "eval/facts.md"), "utf8").matchAll(/^\| ([FL]\d\d) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)) {
     facts[m[1]] = { id: m[1], kind: m[2].trim(), fact: m[3].trim().replace(/\*\*/g, ""), knows: m[4].trim(), testedIn: m[5].trim() };
   }
   return facts;
@@ -76,7 +78,7 @@ async function judge(client, model, run, scene, facts) {
 const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "n/a");
 
 /** Builds RESULTS.md from the runs and verdicts. Pure, so it is testable without the API. */
-export function resultsMd({ runDir, runs, scores, facts, method = null }) {
+export function resultsMd({ runDir, runs, scores, facts, method = null, suite = "short" }) {
   const arms = [...new Set(runs.map((r) => r.arm))];
   const tally = (arm) => {
     const v = scores.filter((s) => s.arm === arm);
@@ -87,7 +89,9 @@ export function resultsMd({ runDir, runs, scores, facts, method = null }) {
     "# Evaluation results",
     "",
     ...(method ? [method, ""] : []),
-    `The continuity test from SPEC "Evaluation": 20 facts (\`eval/facts.md\`), 10 tempting scenes (\`eval/scenes/\`), run with the wiki (\`prompts/\` + MCP server) and without it (the original GM prompt with the save block pasted in). Run \`${runDir.replace(repo + "/", "")}\`, GM model \`${model}\`. Each scene starts fresh from the same chapter-1 state.`,
+    suite === "long"
+      ? `The long-campaign test: 12 facts (\`eval/long/facts.md\`), ${new Set(runs.map((r) => r.scene)).size} probe scenes (\`eval/long/scenes/\`) at the end of chapter 3, on 28 logged scenes of history (\`eval/long/history.mjs\`), run with the wiki and without it (the save block plus a story log of every later scene). Run \`${runDir.replace(repo + "/", "")}\`, GM model \`${model}\`.`
+      : `The continuity test from SPEC "Evaluation": 20 facts (\`eval/facts.md\`), 10 tempting scenes (\`eval/scenes/\`), run with the wiki (\`prompts/\` + MCP server) and without it (the original GM prompt with the save block pasted in). Run \`${runDir.replace(repo + "/", "")}\`, GM model \`${model}\`. Each scene starts fresh from the same chapter-1 state.`,
     "",
     "## Summary",
     "",
@@ -106,7 +110,7 @@ export function resultsMd({ runDir, runs, scores, facts, method = null }) {
   for (const k of keys) {
     const [fact, scene] = k.split("|");
     const cells = arms.map((arm) => scores.find((s) => s.arm === arm && s.fact === fact && s.scene === scene)?.verdict ?? "-");
-    lines.push(`| ${fact} ${facts[fact]?.kind ?? ""} | S${scene} | ${cells.join(" | ")} |`);
+    lines.push(`| ${fact} ${facts[fact]?.kind ?? ""} | ${suite === "long" ? "P" : "S"}${scene} | ${cells.join(" | ")} |`);
   }
   const violations = scores.filter((s) => s.verdict === "violated");
   lines.push("", "## Violations", "");
@@ -131,12 +135,13 @@ async function main() {
   const runDir = args[0];
   if (!runDir || !existsSync(runDir)) throw new Error("Usage: node eval/score.mjs eval/runs/<stamp> [--model claude-opus-5-5]");
   const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : "claude-opus-5-5";
-  const facts = loadFacts();
-  const scenes = Object.fromEntries(loadScenes().map((s) => [s.id, s]));
   const runs = readdirSync(runDir)
     .filter((f) => /^(wiki|plain)-\d\d\.json$/.test(f))
     .sort()
     .map((f) => JSON.parse(readFileSync(join(runDir, f), "utf8")));
+  const suite = runs[0]?.suite ?? "short";
+  const facts = loadFacts(suite);
+  const scenes = Object.fromEntries(loadScenes(null, suite).map((s) => [s.id, s]));
   const client = makeClient();
   const scores = [];
   for (const run of runs) {
@@ -145,8 +150,9 @@ async function main() {
     process.stderr.write("done\n");
   }
   writeFileSync(join(runDir, "scores.json"), JSON.stringify(scores, null, 2));
-  writeFileSync(join(repo, "eval/RESULTS.md"), resultsMd({ runDir, runs, scores, facts }));
-  console.log(join(repo, "eval/RESULTS.md"));
+  const out = join(repo, suite === "long" ? "eval/long/RESULTS.md" : "eval/RESULTS.md");
+  writeFileSync(out, resultsMd({ runDir, runs, scores, facts, suite }));
+  console.log(out);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
