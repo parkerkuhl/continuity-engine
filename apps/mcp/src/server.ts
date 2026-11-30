@@ -492,6 +492,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           )
           .default([])
           .describe("secret sections, secret quick facts or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
+        story_time: z.string().optional().describe("when this scene happens in the story, e.g. \"dusk, 3rd day after the siege\"; moves the story's now, and updates without their own story_time take it"),
       },
     },
     (a) =>
@@ -507,6 +508,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           threadChanges: a.thread_changes,
           ...(a.pc_changes && { pcChanges: a.pc_changes }),
           secretsLearned: a.secrets_learned,
+          ...(a.story_time && { storyTime: a.story_time }),
         });
         if (!r.ok) return refused(r.refusal);
         return reply(md.renderLogged(r.value), {

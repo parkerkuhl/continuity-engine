@@ -227,9 +227,11 @@ export interface Scene {
   summaryMd: string;
   startedAt: string;
   loggedAt: string | null;
+  /** When the scene happens in the story (free text). The latest logged one is the campaign's "now". */
+  storyTime: string | null;
 }
 
-export type ScenePatch = Partial<Pick<Scene, "placeEntityId" | "presentEntityIds" | "summaryMd" | "loggedAt">>;
+export type ScenePatch = Partial<Pick<Scene, "placeEntityId" | "presentEntityIds" | "summaryMd" | "loggedAt" | "storyTime">>;
 
 export interface Session {
   id: string;

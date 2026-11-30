@@ -46,7 +46,7 @@ describe("Coherence phase 1 over MCP", () => {
     });
     await call("edit_entity", { campaign_id: campaignId, entity: "Hesse", facts: { status: "dead" } });
     const c = await call("get_context", { campaign_id: campaignId, present: ["Marro", "Hesse", "Rickard Snow"], place: "Volantis" });
-    expect(c.text).toContain("## Where we left off\nStory moment: Spring, year 3\n- ch-01-s1 at Volantis: Hesse meets Marro at the gate.");
+    expect(c.text).toContain("## Where we left off\nStory moment now: Spring, year 3\n- ch-01-s1 at Volantis: Hesse meets Marro at the gate.");
     expect(c.text).toContain("## Threads in play\n- **Hesse's missing letter** (tagged Hesse)");
     expect(c.text).toContain("## Continuity checks");
     expect(c.text).toMatch(/Hesse is marked dead/);
@@ -64,5 +64,22 @@ describe("Coherence phase 1 over MCP", () => {
     const [open, secret] = r.text.split(GM_ONLY);
     expect(open).not.toContain("Maegyr");
     expect(secret).toContain("**Marro doesn't know.** Secret section \"Hiding\": His mother was a Maegyr. (known to Hesse)");
+  });
+});
+
+describe("Coherence phase 2 over MCP", () => {
+  it("log_scene story_time moves the story's now, and open_campaign lists threads gone quiet", async () => {
+    const { call, campaignId } = await play();
+    await call("get_context", { campaign_id: campaignId, present: ["Marro"] });
+    await call("log_scene", { campaign_id: campaignId, summary: "Open.", present: ["Marro"], updates: [], thread_changes: [{ title: "The debt" }], story_time: "Dusk, day 1" });
+    for (let i = 0; i < 6; i++) {
+      await call("get_context", { campaign_id: campaignId, present: ["Marro"] });
+      await call("log_scene", { campaign_id: campaignId, summary: `Scene ${i}.`, present: ["Marro"], updates: [] });
+    }
+    const c = await call("get_context", { campaign_id: campaignId, present: ["Marro"] });
+    expect(c.text).toContain("Story moment now: Dusk, day 1\nThe campaign began: Spring, year 3");
+    const o = await call("open_campaign", { campaign_id: campaignId });
+    expect(o.text).toContain("- story now: Dusk, day 1 (the latest logged scene)");
+    expect(o.text).toMatch(/## Threads gone quiet[^\n]*\n- \[ \] \*\*The debt\*\* \(untouched for 6 scenes\)/);
   });
 });

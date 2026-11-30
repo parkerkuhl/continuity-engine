@@ -90,6 +90,9 @@ function changeFeed(groups: ChangeGroup[]): string[] {
   return out;
 }
 
+const staleLines = (xs: { thread: { title: string; bodyMd: string }; scenesSince: number }[]) =>
+  xs.map((x) => `- [ ] **${x.thread.title}** (untouched for ${x.scenesSince} scenes)${x.thread.bodyMd ? `: ${x.thread.bodyMd.replace(/\n+/g, " ")}` : ""}`);
+
 export function renderOpened(o: CampaignOpened, guide: string): string {
   const c = o.campaign;
   const lines = [
@@ -100,6 +103,7 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
   lines.push("", "## Changed since last session", ...changeFeed(o.changes));
   const settings = Object.entries(c.settings).map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join("; ") : v}`);
   if (c.asOfStoryTime) settings.unshift(`- as of: ${c.asOfStoryTime}`);
+  if (o.storyNow && o.storyNow !== c.asOfStoryTime) settings.unshift(`- story now: ${o.storyNow} (the latest logged scene)`);
   if (settings.length) lines.push("", "## Settings", ...settings);
   if (o.voiceAnchor) {
     const a = o.voiceAnchor;
@@ -109,6 +113,7 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
   }
   if (o.pcSheet) lines.push("", "## PC sheet", "```json", JSON.stringify(o.pcSheet.data, null, 2), "```");
   lines.push("", "## Open threads", ...(o.openThreads.length ? o.openThreads.map((t) => `- ${t.title}${t.bodyMd ? `: ${t.bodyMd}` : ""}`) : ["None."]));
+  if (o.staleThreads.length) lines.push("", "## Threads gone quiet (bring one back soon: pay it off, move it, or resolve it)", ...staleLines(o.staleThreads));
   if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
   if (o.chapterScenes.length)
     lines.push("", `## This chapter so far (ch-${String(c.currentChapter).padStart(2, "0")})`, ...o.chapterScenes.map((sc) => `- Scene ${sc.number}: ${sc.summaryMd}`));
@@ -163,6 +168,8 @@ function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; 
     else open.push(itemText(i));
   }
   if (updates.length) open.push("### Updates", ...updates);
+  const folded = ctx.folded.updates.length + ctx.folded.knows.length;
+  if (folded) open.push(`_${folded} older update(s) folded: replaced by a newer location, item or faction update, or older minor ones (${[...ctx.folded.updates, ...ctx.folded.knows].sort((a, b) => a - b).map((n) => `#${n}`).join(", ")}). read_entity shows the full history._`);
   const knowsOpen = ctx.knows.filter((u) => !ctx.secretUpdateIds.has(u.id));
   const knowsSecret = ctx.knows.filter((u) => ctx.secretUpdateIds.has(u.id));
   if (knowsOpen.length) open.push(`### Knows`, ...knowsOpen.map((u) => updateLine(u)));
@@ -178,10 +185,11 @@ export function renderContext(c: SceneContext): string {
   const secretChecks = c.checks.filter((x) => x.secret);
   if (openChecks.length) lines.push("", "## Continuity checks (fix the scene or the wiki before narrating)", ...openChecks.map((x) => `- ${x.text}`));
   if (secretChecks.length) secret.push("### Continuity checks on secret facts", ...secretChecks.map((x) => `- ${x.text}`));
-  if (c.recap.asOf || c.recap.recent.length) {
+  if (c.recap.now || c.recap.asOf || c.recap.recent.length) {
     lines.push("", "## Where we left off");
-    if (c.recap.asOf) lines.push(`Story moment: ${c.recap.asOf}`);
-    for (const r of c.recap.recent) lines.push(`- ${sceneRef(r)}: ${r.scene.summaryMd.replace(/\n+/g, " ")}`);
+    if (c.recap.now) lines.push(`Story moment now: ${c.recap.now}`);
+    if (c.recap.asOf && c.recap.asOf !== c.recap.now) lines.push(`The campaign began: ${c.recap.asOf}`);
+    for (const r of c.recap.recent) lines.push(`- ${sceneRef(r)}${r.scene.storyTime ? ` (${r.scene.storyTime})` : ""}: ${r.scene.summaryMd.replace(/\n+/g, " ")}`);
   }
   if (c.threads.length) lines.push("", "## Threads in play", ...c.threads.map(({ thread: t, why }) => `- **${t.title}** (${why}): ${t.bodyMd.replace(/\n+/g, " ")}`));
   if (c.rulings.length) lines.push("", "## Rulings (top precedence)", ...c.rulings.map((r) => `- "${r.text}"`));
@@ -336,6 +344,7 @@ export function renderChapterClosed(r: ChapterClosed): string {
     "## Advance clocks if they moved (gm_write)",
     ...(r.clocks.length ? r.clocks.map((c) => `- [ ] ${c.key}: step ${(c.data as { step?: number } | null)?.step ?? "?"}/${(c.data as { steps?: number } | null)?.steps ?? "?"}`) : ["- No clocks."]),
   );
+  if (r.staleThreads.length) lines.push("", "## Threads gone quiet (plan where each comes back, or resolve it in log_scene thread_changes)", ...staleLines(r.staleThreads));
   lines.push("", "## Voice audit", r.voiceAuditDue ? `- [ ] Due (${r.scenesSinceAudit} scenes since the last one).` : "- Not due.");
   return lines.join("\n");
 }

@@ -101,7 +101,7 @@ const ChapterFrontMatter = z.object({
   title: z.string().optional(),
   closed_at: z.string().nullable().optional(),
 });
-const SceneAttrs = z.object({ place: Kebab.optional(), present: z.array(Kebab).default([]), logged_at: z.string().optional() });
+const SceneAttrs = z.object({ place: Kebab.optional(), present: z.array(Kebab).default([]), logged_at: z.string().optional(), story_time: z.string().optional() });
 
 const LogFrontMatter = z.object({
   seq: z.number().int().min(1),
@@ -227,7 +227,7 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     const parts: string[] = [];
     if (row) parts.push(`## Summary\n${escapeBody(row.summaryMd)}`.trimEnd());
     for (const s of scenes.filter((x) => x.chapter === n).sort((a, b) => a.number - b.number)) {
-      const attrs = { place: s.placeEntityId ? slugOf.get(s.placeEntityId) : undefined, present: slugs(s.presentEntityIds), logged_at: s.loggedAt };
+      const attrs = { place: s.placeEntityId ? slugOf.get(s.placeEntityId) : undefined, present: slugs(s.presentEntityIds), logged_at: s.loggedAt, ...(s.storyTime && { story_time: s.storyTime }) };
       parts.push(`${heading(`Scene ${s.number}`, attrs)}\n${escapeBody(s.summaryMd)}`.trimEnd());
     }
     const fm = renderFrontMatter({ chapter: n, ...(row ? { title: row.title, closed_at: row.closedAt } : {}) });
@@ -592,7 +592,9 @@ export async function importCampaign(
         { campaignId: cid, chapter: c.fm.chapter, placeEntityId: s.attrs.place ? idOf.get(s.attrs.place)! : null, presentEntityIds: ids(s.attrs.present) },
         meta,
       );
-      if (s.summary || s.attrs.logged_at) await storage.updateScene(scene.id, { summaryMd: s.summary, loggedAt: s.attrs.logged_at ?? null }, meta);
+      if (s.summary || s.attrs.logged_at || s.attrs.story_time) {
+        await storage.updateScene(scene.id, { summaryMd: s.summary, loggedAt: s.attrs.logged_at ?? null, ...(s.attrs.story_time && { storyTime: s.attrs.story_time }) }, meta);
+      }
       sceneIds.set(s.label, scene.id);
     }
   }

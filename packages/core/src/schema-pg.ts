@@ -236,6 +236,8 @@ export const scenes = pgTable("scenes", {
   summaryMd: text("summary_md").notNull().default(""),
   startedAt: text("started_at").notNull().default(now()),
   loggedAt: text("logged_at"),
+  /** When the scene happens in the story (free text, "3rd day after the siege"); the latest one is the campaign's "now". */
+  storyTime: text("story_time"),
 });
 
 export const gmNotes = pgTable("gm_notes", {

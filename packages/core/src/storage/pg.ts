@@ -457,6 +457,7 @@ export class PgStorage implements Storage {
         summaryMd: "",
         startedAt: this.stamp(),
         loggedAt: null,
+        storyTime: null,
       };
       await tx.insert(s.scenes).values(scene);
       return { result: scene, objectId: scene.id, before: null, after: scene };
