@@ -10,6 +10,8 @@ node eval/run.mjs --arm both            # writes eval/runs/<stamp>/{wiki,plain}-
 node eval/score.mjs eval/runs/<stamp>   # LLM judge, writes scores.json and eval/RESULTS.md
 ```
 
+A longer test, six probe scenes at the end of chapter 3 after 28 logged scenes, lives in `long/` (see `long/README.md`); `node eval/long/context-check.mjs` checks what `get_context` hands the GM there with no API key, and `run.mjs --suite long` plays it.
+
 Options for `run.mjs`: `--scenes 01,04` (a subset), `--model` (default `claude-opus-5-5`), `--effort` (default `high`).
 
 - Each scene starts fresh from the same chapter-1 state: the wiki arm gets a new database from `seed.mjs`, the plain arm a new chat. The player turns are identical in both arms.
