@@ -7,7 +7,7 @@ export async function generateMetadata({ params }: { params: Promise<{ campaignI
   return scopeTitle(await campaignScope((await params).campaignId), "GM notes");
 }
 
-const KIND_LABEL: Record<string, string> = { design: "Story design", clock: "Clocks", twist: "Twists", ending: "Endings", setup: "Setups", motif: "Motifs" };
+const KIND_LABEL: Record<string, string> = { design: "Story design", clock: "Clocks", twist: "Twists", ending: "Endings", setup: "Setups", motif: "Motifs", agenda: "Off-screen agendas" };
 
 export default async function GmNotes({ params }: { params: Promise<{ campaignId: string }> }) {
   const scope = await campaignScope((await params).campaignId);
@@ -20,7 +20,7 @@ export default async function GmNotes({ params }: { params: Promise<{ campaignId
       </div>
     );
   }
-  const kinds = ["design", "clock", "twist", "ending", "setup", "motif"].filter((k) => notes.some((n) => n.kind === k));
+  const kinds = ["design", "clock", "twist", "ending", "setup", "motif", "agenda"].filter((k) => notes.some((n) => n.kind === k));
   return (
     <>
       <div>

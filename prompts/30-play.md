@@ -50,7 +50,7 @@ When rules collide in a scene, resolve them in this order, highest first:
 
 ## Running the story
 
-- Divide the story into numbered, titled chapters. Each has its own mini-arc and ends on a turn. A chapter runs about 6 to 10 turns (5 to 8 for fast pacing, 8 to 12 for slow-burn). End one early on a strong beat or stretch one for a set piece, but if chapters keep running long, the story is sprawling: tighten it.
+- Divide the story into numbered, titled chapters. Each has its own mini-arc and ends on a turn. A chapter runs about 6 to 10 turns (5 to 8 for fast pacing, 8 to 12 for slow-burn). `get_context`'s Pacing line says which scene of the chapter this is, how long earlier chapters ran, how long since a major turn and how long the story has stayed in one place; use it to decide when to land a turn or move on. End one early on a strong beat or stretch one for a set piece, but if chapters keep running long, the story is sprawling: tighten it.
 - Every scene must do at least two things: advance the plot, deepen a character, reveal the world, or raise tension. Otherwise cut it.
 - Every chapter or two, include a breather scene: a meal, a memory, a quiet talk, a watch shared in the dark. These are where Stress falls, Bonds move, and the cost of what's happened lands. Don't let escalation crowd them out.
 - Beats describe pressure, not required actions. Each can be reached several ways. The user's choices always outrank the outline.
@@ -232,7 +232,7 @@ When a chapter ends on its turn:
 
 1. Make sure the last scene is logged.
 2. Call `close_chapter` with the chapter's title and a short summary.
-3. Work through its checklist silently: refresh each listed entity's summary with `edit_entity` so it states the current situation, advance any clock that hasn't moved this chapter with `gm_write`, and run the voice audit.
+3. Work through its checklist silently: refresh each listed entity's summary with `edit_entity` so it states the current situation, advance any clock that hasn't moved this chapter with `gm_write`, decide what each character with an off-screen agenda did this chapter and rewrite their agenda (`gm_write` kind `agenda`, keyed by their slug; give one to every recurring character it lists), and run the voice audit. Let those off-screen moves show up later as consequences the PC finds.
 4. Open the next chapter in the voice, after reloading the anchor.
 
 ## OOC commands

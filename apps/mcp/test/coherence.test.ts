@@ -134,3 +134,28 @@ describe("Coherence round A over MCP", () => {
     expect(a.text).toContain("Scene ch-01-s1 corrected.");
   });
 });
+
+describe("Coherence round B over MCP", () => {
+  it("get_context has a pacing line and, in GM ONLY, the agenda of those present", async () => {
+    const { call, campaignId } = await play();
+    await call("gm_write", { campaign_id: campaignId, kind: "agenda", key: "hesse", body: "Means to sell the letter to the Maegyrs." });
+    const c = await call("get_context", { campaign_id: campaignId, present: ["Marro", "Hesse"], place: "Volantis" });
+    expect(c.text).toContain("## Pacing\nChapter 1, scene 1. No major turn logged yet.");
+    const [open, secret] = c.text.split(GM_ONLY);
+    expect(open).not.toContain("sell the letter");
+    expect(secret).toContain("- **Hesse**: Means to sell the letter to the Maegyrs.");
+  });
+
+  it("log_scene's leak check and close_chapter's agendas go in GM ONLY", async () => {
+    const { call, campaignId } = await play();
+    await call("get_context", { campaign_id: campaignId, present: ["Marro", "Rickard Snow"] });
+    const r = await call("log_scene", { campaign_id: campaignId, summary: "Marro learns his mother was a Maegyr.", present: ["Marro", "Rickard Snow"], updates: [] });
+    const [open, secret] = r.text.split(GM_ONLY);
+    expect(open).not.toContain("repeats");
+    expect(secret).toContain('The scene summary repeats "mother was a maegyr"');
+    await call("gm_write", { campaign_id: campaignId, kind: "agenda", key: "rickard-snow", body: "Hunting whoever knows." });
+    const closed = await call("close_chapter", { campaign_id: campaignId, title: "One", summary: "Done." });
+    const [, gm] = closed.text.split(GM_ONLY);
+    expect(gm).toContain("- [ ] Rickard Snow: Hunting whoever knows.");
+  });
+});

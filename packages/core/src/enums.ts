@@ -27,7 +27,7 @@ export const EditKind = z.enum(["retcon", "forward"]);
 export const KnowledgeTarget = z.enum(["update", "section", "timeline_entry", "fact"]);
 export const RulingOrigin = z.enum(["in_play", "user_edit"]);
 export const ThreadState = z.enum(["open", "resolved"]);
-export const GmNoteKind = z.enum(["design", "clock", "twist", "ending", "setup", "motif"]);
+export const GmNoteKind = z.enum(["design", "clock", "twist", "ending", "setup", "motif", "agenda"]);
 export const ObjectType = z.enum([
   "user",
   "world",

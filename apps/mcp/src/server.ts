@@ -645,7 +645,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     "gm_write",
     {
       title: "GM write",
-      description: "Creates or replaces a GM note (design, clock, twist, ending, setup, motif). Clocks need data {step, steps, advances_on}; every change is versioned.",
+      description: "Creates or replaces a GM note (design, clock, twist, ending, setup, motif, agenda). Clocks need data {step, steps, advances_on}. An agenda is keyed by a character's slug: what they want and are doing off-screen; get_context shows it in GM ONLY while they are present. Every change is versioned.",
       inputSchema: { campaign_id: campaignId, kind: GmNoteKind, key: kebab, body: z.string(), data: z.record(z.string(), z.unknown()).optional() },
     },
     (a) =>

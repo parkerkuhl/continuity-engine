@@ -8,7 +8,7 @@ import { describeFacts, effectiveFacts } from "./facts";
 
 export interface ContinuityCheck {
   /** What the check is about, so tests and the renderer can group them. */
-  kind: "absent_status" | "item_holder" | "already_dead" | "fact_not_updated" | "unread_page";
+  kind: "absent_status" | "item_holder" | "already_dead" | "fact_not_updated" | "unread_page" | "possible_leak";
   entity: Pick<Entity, "id" | "slug" | "name">;
   text: string;
   /** Built from a secret fact the PC doesn't know: shown in the GM ONLY block. */
@@ -143,4 +143,37 @@ export async function unreadChecks(storage: Storage, campaign: Campaign, pages: 
     if (hidden.length) out.push({ kind: "unread_page", entity: brief(e), secret: true, text: `${e.name}, secret quick facts:${line(hidden).replace(" Quick facts:", "")}` });
   }
   return out;
+}
+
+const STOP = new Set(
+  "a an and are as at be but by for from had has have he her his i in is it its me my no not of on or our she so that the their them then there they this to was we were what when who will with you your".split(" "),
+);
+const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Shingles this long count as shared wording. */
+export const LEAK_WORDS = 4;
+
+/**
+ * The first run of LEAK_WORDS words that `shown` and `secret` share, if any, ignoring runs with fewer than two
+ * words that aren't stopwords (so "he was in the" never counts).
+ */
+export function sharedPhrase(shown: string, secret: string, n = LEAK_WORDS): string | null {
+  const s = words(secret);
+  const runs = new Set<string>();
+  for (let i = 0; i + n <= s.length; i++) {
+    const run = s.slice(i, i + n);
+    if (run.filter((w) => !STOP.has(w)).length >= 2) runs.add(run.join(" "));
+  }
+  const a = words(shown);
+  for (let i = 0; i + n <= a.length; i++) {
+    const run = a.slice(i, i + n).join(" ");
+    if (runs.has(run)) return run;
+  }
+  return null;
+}
+
+/** A quick fact's value (two or more words that aren't all stopwords) said word for word in `shown`. */
+export function containsPhrase(shown: string, value: string): string | null {
+  const v = words(value);
+  if (v.length < 2 || v.filter((w) => !STOP.has(w)).length < 2) return null;
+  return ` ${words(shown).join(" ")} `.includes(` ${v.join(" ")} `) ? v.join(" ") : null;
 }
