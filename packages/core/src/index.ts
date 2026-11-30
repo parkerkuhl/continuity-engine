@@ -18,6 +18,7 @@ export * from "./rules/engine";
 export * from "./rules/views";
 export * from "./rules/timeline";
 export * from "./rules/glossary";
+export * from "./rules/checks";
 export { RemoteStore, openRemote, validRedirectUri, ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS, type OAuthClient, type OAuthError, type TokenSet } from "./remote/store";
 export * from "./files";
 export type { ImageFiles } from "./markdown/images-file";

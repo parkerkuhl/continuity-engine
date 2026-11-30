@@ -23,11 +23,14 @@ import type {
   World,
   Campaign,
   PcSheet,
+  WhoKnows,
 } from "@continuity/core";
 
 export const GM_ONLY = "## GM ONLY (secrets: don't show the player unless spoilers are on and they ask)";
 
 const sceneTag = (chapter: number, number: number) => `ch-${String(chapter).padStart(2, "0")}-s${number}`;
+
+const sceneRef = (r: SceneContext["recap"]["recent"][number]) => `${sceneTag(r.scene.chapter, r.scene.number)}${r.place ? ` at ${r.place.name}` : ""}`;
 
 export function refusalText(r: Refusal): string {
   const lines = [`**Refused (${r.rule}).** ${r.message}`];
@@ -135,13 +138,14 @@ function itemText(i: ContextItem): string {
 const IMAGE_NOTE = "Has an image (the user added it in the web app; you can't see it).";
 
 /** One entity's context. Secret items are returned separately for the GM ONLY block. */
-function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
+function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; secret: string[] } {
   const e = ctx.entity;
   const open = [
     `## ${e.name} (${e.type}, ${e.slug})${e.aliases.length ? ` aka ${e.aliases.join(", ")}` : ""}${
       e.source === "unverified" ? " — UNVERIFIED page: drafted from an established setting, not yet checked; don't treat it as settled canon" : ""
     }${e.status === "proposed" ? " — PROPOSED page: drafted by the GM, not yet approved by the user" : ""}`,
   ];
+  open.push(...extra);
   const secret: string[] = [];
   const updates: string[] = [];
   const openFacts = ctx.facts.filter((f) => !f.secret);
@@ -169,6 +173,17 @@ function entityBlock(ctx: EntityContext): { open: string; secret: string[] } {
 export function renderContext(c: SceneContext): string {
   const lines = [`# Scene context (${sceneTag(c.scene.chapter, c.scene.number)})`];
   if (c.warnings.length) lines.push(...c.warnings.map((w) => `> ⚠ ${w}`));
+  const secret: string[] = [];
+  const openChecks = c.checks.filter((x) => !x.secret);
+  const secretChecks = c.checks.filter((x) => x.secret);
+  if (openChecks.length) lines.push("", "## Continuity checks (fix the scene or the wiki before narrating)", ...openChecks.map((x) => `- ${x.text}`));
+  if (secretChecks.length) secret.push("### Continuity checks on secret facts", ...secretChecks.map((x) => `- ${x.text}`));
+  if (c.recap.asOf || c.recap.recent.length) {
+    lines.push("", "## Where we left off");
+    if (c.recap.asOf) lines.push(`Story moment: ${c.recap.asOf}`);
+    for (const r of c.recap.recent) lines.push(`- ${sceneRef(r)}: ${r.scene.summaryMd.replace(/\n+/g, " ")}`);
+  }
+  if (c.threads.length) lines.push("", "## Threads in play", ...c.threads.map(({ thread: t, why }) => `- **${t.title}** (${why}): ${t.bodyMd.replace(/\n+/g, " ")}`));
   if (c.rulings.length) lines.push("", "## Rulings (top precedence)", ...c.rulings.map((r) => `- "${r.text}"`));
   if (c.voiceAnchor) {
     const a = c.voiceAnchor;
@@ -176,14 +191,15 @@ export function renderContext(c: SceneContext): string {
     if (a.avoidList.length) lines.push(`Avoid: ${a.avoidList.join("; ")}`);
     if (a.voiceRulings.length) lines.push("Voice rulings:", ...a.voiceRulings.map((r) => `- "${r}"`));
   }
-  const secret: string[] = [];
   const term = (t: SceneContext["glossary"][number]) => `- **${t.term}** (${t.category}): ${t.definition.replace(/\n+/g, " ")}`;
   const openTerms = c.glossary.filter((t) => !t.secret);
   const secretTerms = c.glossary.filter((t) => t.secret);
   if (openTerms.length) lines.push("", "## Glossary (terms named below; use them as written)", ...openTerms.map(term));
   if (secretTerms.length) secret.push("### Secret glossary terms", ...secretTerms.map(term));
   for (const e of c.entities) {
-    const b = entityBlock(e);
+    const last = c.lastWithPc[e.entity.id];
+    const extra = e.entity.id in c.lastWithPc ? [last ? `${e.entity.type === "place" ? "Last scene here" : "Last with the PC"}: ${sceneRef(last)}` : `${e.entity.type === "place" ? "No logged scene here yet" : "No logged scene with the PC yet"}`] : [];
+    const b = entityBlock(e, extra);
     lines.push("", b.open);
     secret.push(...b.secret);
   }
@@ -253,6 +269,10 @@ export function renderLogged(r: SceneLogged): string {
   if (r.secretsLearned.length) {
     lines.push("", "Secrets learned:", ...r.secretsLearned.map((x) => `- "${x.section.heading}" of ${x.entity.name}: now known by ${x.knowers.map((k) => k.name).join(", ")}`));
   }
+  const openChecks = r.checks.filter((x) => !x.secret);
+  const secretChecks = r.checks.filter((x) => x.secret);
+  if (openChecks.length) lines.push("", "Continuity checks (fix these in this turn):", ...openChecks.map((x) => `- ${x.text}`));
+  if (secretChecks.length) lines.push("", "---", GM_ONLY, "Continuity checks on secret facts:", ...secretChecks.map((x) => `- ${x.text}`));
   if (r.voiceAuditDue) lines.push("", "Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, and correct any drift silently.");
   return lines.join("\n");
 }
@@ -381,4 +401,23 @@ export function renderTimeline(
 export function renderTimelineWritten(t: TimelineEntry): string {
   if (t.removed) return `Timeline entry "${t.title}" removed (kept in history; the user can restore it).`;
   return `Timeline entry stored as **confirmed** (logged in the changelog): ${t.when ? `**${t.when}**: ` : ""}${t.title} _(id ${t.id}${t.campaignId ? ", this campaign" : ", world"}${t.visibility === "secret" ? ", secret" : ""})_`;
+}
+
+export function renderWhoKnows(w: WhoKnows): string {
+  const who = w.character ? `${w.character.name} and ${w.subject.name}` : w.subject.name;
+  const lines = [`# Who knows: ${who}`];
+  if (!w.items.length) {
+    lines.push("Nothing secret or knowledge-tracked about this page matches. Public sections and facts are open to anyone who could have heard them.");
+    return lines.join("\n");
+  }
+  const line = (i: WhoKnows["items"][number]) => {
+    const mark = i.known === null ? "" : i.known ? `**${w.character!.name} knows.** ` : `**${w.character!.name} doesn't know.** `;
+    return `- ${mark}${i.label}: ${i.text.replace(/\n+/g, " ")}${i.knowers.length ? ` (known to ${i.knowers.map((k) => k.name).join(", ")})` : " (nobody recorded as knowing)"}`;
+  };
+  const open = w.items.filter((i) => i.pcKnows);
+  const secret = w.items.filter((i) => !i.pcKnows);
+  if (open.length) lines.push("", "## The PC knows these", ...open.map(line));
+  if (secret.length) lines.push("", "---", GM_ONLY, ...secret.map(line));
+  if (w.character) lines.push("", `Narrate ${w.character.name} as knowing only what's marked as known; anything else they'd have to guess, be told, or find out in a scene (then list it in log_scene secrets_learned or an update's knows).`);
+  return lines.join("\n");
 }

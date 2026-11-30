@@ -1,0 +1,124 @@
+/**
+ * Continuity checks (SPEC "Continuity checks"): warnings built from stored, structured data only (quick facts and
+ * update types), never from reading the prose. They don't refuse anything; they tell the GM where the scene and the
+ * wiki disagree so it can fix one of them in the same turn.
+ */
+import type { Campaign, Entity, Storage } from "../storage/types";
+import { effectiveFacts } from "./facts";
+
+export interface ContinuityCheck {
+  /** What the check is about, so tests and the renderer can group them. */
+  kind: "absent_status" | "item_holder" | "already_dead" | "fact_not_updated";
+  entity: Pick<Entity, "id" | "slug" | "name">;
+  text: string;
+  /** Built from a secret fact the PC doesn't know: shown in the GM ONLY block. */
+  secret: boolean;
+}
+
+const brief = (e: Entity) => ({ id: e.id, slug: e.slug, name: e.name });
+
+async function factValue(storage: Storage, e: Entity, campaign: Campaign, field: string, pcId: string | null) {
+  const fact = effectiveFacts(e, campaign.id).find((f) => f.field === field);
+  if (!fact) return null;
+  let secret = false;
+  if (fact.visibility === "secret") secret = !pcId || !(await storage.listKnowers("fact", fact.id)).includes(pcId);
+  return { fact, secret };
+}
+
+/**
+ * Checks on who and what is in a scene: a character whose status is dead or missing, and an item whose holder
+ * isn't there. Used by `get_context` (before narrating) and `log_scene` (after).
+ */
+export async function presenceChecks(storage: Storage, campaign: Campaign, present: Entity[], place: Entity | null, pcId: string | null): Promise<ContinuityCheck[]> {
+  const out: ContinuityCheck[] = [];
+  const here = new Set([...present.map((e) => e.id), ...(place ? [place.id] : [])]);
+  for (const e of present) {
+    if (e.type === "character") {
+      const s = await factValue(storage, e, campaign, "status", pcId);
+      if (s && (s.fact.value === "dead" || s.fact.value === "missing")) {
+        out.push({
+          kind: "absent_status",
+          entity: brief(e),
+          secret: s.secret,
+          text: `${e.name} is marked ${s.fact.value} (quick fact) but is listed as present. If that's still true, they can only appear as a body, a memory or a rumour; if it changed, set the status with edit_entity facts.`,
+        });
+      }
+    }
+    if (e.type === "item") {
+      const h = await factValue(storage, e, campaign, "holder", pcId);
+      if (h && !here.has(h.fact.value)) {
+        const holder = await storage.getEntity(h.fact.value);
+        if (holder && holder.status !== "rejected") {
+          out.push({
+            kind: "item_holder",
+            entity: brief(e),
+            secret: h.secret,
+            text: `${e.name} is held by ${holder.name} (quick fact), who isn't in this scene. If it changed hands, set its holder with edit_entity facts.`,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks on one stored update against quick facts: a death logged for someone already dead, and a death,
+ * item hand-over or faction shift whose quick fact still says otherwise.
+ */
+export async function updateChecks(
+  storage: Storage,
+  campaign: Campaign,
+  update: { type: string; entityIds: string[]; seq: number },
+  pcId: string | null,
+): Promise<ContinuityCheck[]> {
+  const out: ContinuityCheck[] = [];
+  const entities: Entity[] = [];
+  for (const id of update.entityIds) {
+    const e = await storage.getEntity(id);
+    if (e) entities.push(e);
+  }
+  const characters = entities.filter((e) => e.type === "character");
+  if (update.type === "death") {
+    for (const c of characters) {
+      const now = await factValue(storage, c, campaign, "status", pcId);
+      const earlier = (await storage.listUpdates(campaign.id, { entityId: c.id, status: ["confirmed", "proposed"] })).find((u) => u.type === "death" && u.seq < update.seq);
+      if (earlier) {
+        out.push({ kind: "already_dead", entity: brief(c), secret: !!now?.secret, text: `Update #${update.seq} logs a death for ${c.name}, whose death was already logged in #${earlier.seq}. If this is someone else, tag them instead; if #${earlier.seq} was wrong, pass supersedes.` });
+      } else if (now?.fact.value !== "dead") {
+        out.push({ kind: "fact_not_updated", entity: brief(c), secret: !!now?.secret, text: `Update #${update.seq} logs a death, but ${c.name}'s status quick fact isn't dead. Set it with edit_entity facts {"status": "dead"}.` });
+      }
+    }
+  }
+  if (update.type === "item") {
+    for (const item of entities.filter((e) => e.type === "item")) {
+      const h = await factValue(storage, item, campaign, "holder", pcId);
+      if (!h || characters.length === 0) continue;
+      if (!characters.some((c) => c.id === h.fact.value)) {
+        const holder = await storage.getEntity(h.fact.value);
+        out.push({
+          kind: "fact_not_updated",
+          entity: brief(item),
+          secret: h.secret,
+          text: `Update #${update.seq} is about ${item.name}, whose holder quick fact is still ${holder?.name ?? "someone else"}. If it changed hands, set its holder with edit_entity facts.`,
+        });
+      }
+    }
+  }
+  if (update.type === "faction-shift") {
+    const factions = entities.filter((e) => e.type === "faction");
+    for (const c of characters) {
+      const f = await factValue(storage, c, campaign, "faction", pcId);
+      if (factions.length && f && !factions.some((x) => x.id === f.fact.value)) {
+        const current = await storage.getEntity(f.fact.value);
+        out.push({
+          kind: "fact_not_updated",
+          entity: brief(c),
+          secret: f.secret,
+          text: `Update #${update.seq} logs a faction shift, but ${c.name}'s faction quick fact is still ${current?.name ?? "the old one"}. Set it with edit_entity facts if they changed sides.`,
+        });
+      }
+    }
+  }
+  return out;
+}
