@@ -412,6 +412,42 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
   );
 
   server.registerTool(
+    "amend_log",
+    {
+      title: "Amend log",
+      description:
+        "Fix your own logging mistakes from this session: retract updates you logged by mistake (a wrong fact, the wrong page), or correct the last logged scene's summary, present, place or story time. Older entries and the user's own are refused: log an update with supersedes instead, or ask the user.",
+      inputSchema: {
+        campaign_id: z.string().optional(),
+        retract: z.array(z.object({ seq: z.number().int().positive(), reason: z.string().min(1) })).default([]).describe("updates to take back, by number, each with why"),
+        scene: z
+          .object({ summary: z.string().optional(), present: z.array(z.string()).optional(), place: z.string().nullable().optional(), story_time: z.string().nullable().optional() })
+          .optional()
+          .describe("corrections to the last logged scene"),
+      },
+    },
+    (a) =>
+      guard(async () => {
+        const s = await session(a.campaign_id);
+        if (!s.ok) return refused(s.refusal);
+        const r = await engine.amendLog({
+          sessionId: s.value,
+          retract: a.retract,
+          ...(a.scene && {
+            scene: {
+              ...(a.scene.summary !== undefined && { summary: a.scene.summary }),
+              ...(a.scene.present && { present: a.scene.present }),
+              ...(a.scene.place !== undefined && { place: a.scene.place }),
+              ...(a.scene.story_time !== undefined && { storyTime: a.scene.story_time }),
+            },
+          }),
+        });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderAmended(r.value), { retracted: r.value.retracted.map((u) => u.seq), restored: r.value.restored.map((u) => u.seq), scene_id: r.value.scene?.id ?? null });
+      })(),
+  );
+
+  server.registerTool(
     "who_knows",
     {
       title: "Who knows",
@@ -493,6 +529,10 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           .default([])
           .describe("secret sections, secret quick facts or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
         story_time: z.string().optional().describe("when this scene happens in the story, e.g. \"dusk, 3rd day after the siege\"; moves the story's now, and updates without their own story_time take it"),
+        next: z
+          .object({ present: z.array(z.string()), place: z.string().optional(), threads: z.array(z.string()).default([]) })
+          .optional()
+          .describe("the next scene, if you know it: returns its get_context in the same call, so you don't need a separate get_context"),
       },
     },
     (a) =>
@@ -511,7 +551,15 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           ...(a.story_time && { storyTime: a.story_time }),
         });
         if (!r.ok) return refused(r.refusal);
-        return reply(md.renderLogged(r.value), {
+        let text = md.renderLogged(r.value);
+        let nextScene: string | null = null;
+        if (a.next) {
+          const n = await engine.getContext({ sessionId: s.value, present: a.next.present, ...(a.next.place && { place: a.next.place }), threads: a.next.threads });
+          text += n.ok ? `\n\n---\n\n${md.renderContext(n.value)}` : `\n\nNext scene's context wasn't loaded: ${md.refusalText(n.refusal)} Call get_context before narrating.`;
+          nextScene = n.ok ? n.value.scene.id : null;
+        }
+        return reply(text, {
+          next_scene_id: nextScene,
           scene_id: r.value.scene.id,
           updates: r.value.results.map((x) => (x.ok ? { seq: x.update.seq, status: x.status } : { status: "refused", rule: x.refusal.rule })),
           voice_audit_due: r.value.voiceAuditDue,

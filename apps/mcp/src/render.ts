@@ -2,7 +2,7 @@
  * Compact Markdown for Claude. Secret material (secret sections, GM notes) always goes in one final
  * `GM ONLY` block so it is easy not to read out (SPEC "Spoiler model").
  */
-import { FACT_FIELDS } from "@continuity/core";
+import { FACT_FIELDS, findVoiceSection } from "@continuity/core";
 import type {
   TimelineEntry,
   CampaignOpened,
@@ -124,6 +124,13 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
       `Before play, give each a short line saying who they are to the PC (e.g. "Older brother"), from what their page says: \`edit_entity\` with section key \`to-the-pc\`, after reading them.`,
       ...o.missingToPc.map((e) => `- ${e.name} (${e.slug})`),
     );
+  if (o.missingVoice.length)
+    lines.push(
+      "",
+      "## Recurring characters with no voice card",
+      "Give each one before they speak again: `edit_entity` with section key `voice` (two or three lines on how they talk, a few verbal habits, one sample line in their own words), after reading them.",
+      ...o.missingVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}, in ${x.scenes} scenes)`),
+    );
   lines.push("", "## Rulings", ...(o.rulings.length ? o.rulings.map((r) => `- "${r.text}"${r.origin === "user_edit" ? " (from a page edit)" : ""}`) : ["None yet."]));
   lines.push("", "## Pinned: load guide", guide.replace(/^(#+) /gm, "#$1 "));
   return lines.join("\n");
@@ -151,6 +158,9 @@ function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; 
     }${e.status === "proposed" ? " — PROPOSED page: drafted by the GM, not yet approved by the user" : ""}`,
   ];
   open.push(...extra);
+  // The voice card goes first, so every line the character speaks is written against it.
+  const voiceItem = e.type === "character" ? findVoiceSection(ctx.items.flatMap((i) => (i.kind === "section" ? [i.section] : []))) : undefined;
+  if (voiceItem?.bodyMd.trim()) open.push(`**Speaks like:** ${voiceItem.bodyMd.trim().replace(/\n+/g, " ")}`);
   const secret: string[] = [];
   const updates: string[] = [];
   const openFacts = ctx.facts.filter((f) => !f.secret);
@@ -165,6 +175,7 @@ function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; 
     if (i.secret && i.kind === "update") secret.push(`### ${e.name}: update the PC doesn't know\n${itemText(i)}`);
     else if (i.secret) secret.push(`### ${e.name}: ${i.kind === "section" ? i.section.heading : "secret"}\n${i.kind === "section" ? i.section.bodyMd : ""}`);
     else if (i.kind === "update") updates.push(itemText(i));
+    else if (i.kind === "section" && i.section === voiceItem) continue;
     else open.push(itemText(i));
   }
   if (updates.length) open.push("### Updates", ...updates);
@@ -281,7 +292,7 @@ export function renderLogged(r: SceneLogged): string {
   const secretChecks = r.checks.filter((x) => x.secret);
   if (openChecks.length) lines.push("", "Continuity checks (fix these in this turn):", ...openChecks.map((x) => `- ${x.text}`));
   if (secretChecks.length) lines.push("", "---", GM_ONLY, "Continuity checks on secret facts:", ...secretChecks.map((x) => `- ${x.text}`));
-  if (r.voiceAuditDue) lines.push("", "Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, and correct any drift silently.");
+  if (r.voiceAuditDue) lines.push("", "Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, check each recurring NPC's lines against their voice card, and correct any drift silently.");
   return lines.join("\n");
 }
 
@@ -428,5 +439,14 @@ export function renderWhoKnows(w: WhoKnows): string {
   if (open.length) lines.push("", "## The PC knows these", ...open.map(line));
   if (secret.length) lines.push("", "---", GM_ONLY, ...secret.map(line));
   if (w.character) lines.push("", `Narrate ${w.character.name} as knowing only what's marked as known; anything else they'd have to guess, be told, or find out in a scene (then list it in log_scene secrets_learned or an update's knows).`);
+  return lines.join("\n");
+}
+
+export function renderAmended(r: { retracted: Update[]; restored: Update[]; scene: { chapter: number; number: number } | null }): string {
+  const lines = ["# Log amended"];
+  for (const u of r.retracted) lines.push(`- #${u.seq} retracted (no longer canon): ${u.bodyMd.replace(/\n+/g, " ")}`);
+  for (const u of r.restored) lines.push(`- #${u.seq} stands again (the retracted update had replaced it): ${u.bodyMd.replace(/\n+/g, " ")}`);
+  if (r.scene) lines.push(`- Scene ${sceneTag(r.scene.chapter, r.scene.number)} corrected.`);
+  lines.push("", "If the narration already showed the retracted detail, correct it in the fiction or with an (OOC) line to the user.");
   return lines.join("\n");
 }

@@ -83,3 +83,54 @@ describe("Coherence phase 2 over MCP", () => {
     expect(o.text).toMatch(/## Threads gone quiet[^\n]*\n- \[ \] \*\*The debt\*\* \(untouched for 6 scenes\)/);
   });
 });
+
+describe("Coherence round A over MCP", () => {
+  it("log_scene with next returns the next scene's context, and an unread page comes back as a check", async () => {
+    const { call, campaignId } = await play();
+    await call("get_context", { campaign_id: campaignId, present: ["Marro"] });
+    const r = await call("log_scene", {
+      campaign_id: campaignId,
+      summary: "Marro hears Rickard is in town.",
+      present: ["Marro"],
+      updates: [{ entities: ["Rickard Snow"], tags: ["ch-01"], type: "location", severity: "minor", body: "Rickard is in Volantis." }],
+      next: { present: ["Marro", "Rickard Snow"], place: "Volantis" },
+    });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("Rickard Snow wasn't read this session");
+    const [, next] = r.text.split("\n---\n");
+    expect(next).toContain("Rickard Snow");
+    expect(next).toContain("Volantis");
+    // the next scene's pages count as read: an edit needs no read_entity
+    const e = await call("edit_entity", { campaign_id: campaignId, entity: "Volantis", sections: [{ key: "streets", heading: "Streets", body: "Narrow." }] });
+    expect(e.isError).toBe(false);
+  });
+
+  it("get_context leads a character with its voice card, and open_campaign asks for missing ones", async () => {
+    const { call, campaignId } = await play();
+    for (let i = 0; i < 3; i++) await call("log_scene", { campaign_id: campaignId, summary: `Scene ${i}.`, present: ["Marro", "Hesse"], updates: [] });
+    const opened = await call("open_campaign", { campaign_id: campaignId });
+    expect(opened.text).toContain("## Recurring characters with no voice card");
+    expect(opened.text).toContain("Hesse");
+    await call("read_entity", { campaign_id: campaignId, entity: "Hesse" });
+    const ed = await call("edit_entity", { campaign_id: campaignId, entity: "Hesse", sections: [{ key: "voice", heading: "Voice", body: "Short sentences. Calls him little brother." }] });
+    expect(ed.isError).toBe(false);
+    const c = await call("get_context", { campaign_id: campaignId, present: ["Hesse"] });
+    expect(c.text).toContain("**Speaks like:** Short sentences. Calls him little brother.");
+    expect(c.text.match(/Short sentences/g)).toHaveLength(1);
+  });
+
+  it("amend_log retracts this session's update and corrects the scene", async () => {
+    const { call, campaignId } = await play();
+    const r = await call("log_scene", {
+      campaign_id: campaignId,
+      summary: "Wrong.",
+      present: ["Marro", "Hesse"],
+      updates: [{ entities: ["Hesse"], tags: ["ch-01"], type: "status-change", severity: "minor", body: "Hesse breaks her arm." }],
+    });
+    const seq = Number(/#(\d+)/.exec(r.text)![1]);
+    const a = await call("amend_log", { campaign_id: campaignId, retract: [{ seq, reason: "Mixed her up with Marro." }], scene: { summary: "Marro breaks his arm; Hesse sets it." } });
+    expect(a.isError).toBe(false);
+    expect(a.text).toContain(`#${seq} retracted`);
+    expect(a.text).toContain("Scene ch-01-s1 corrected.");
+  });
+});

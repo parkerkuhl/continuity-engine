@@ -4,11 +4,11 @@
  * wiki disagree so it can fix one of them in the same turn.
  */
 import type { Campaign, Entity, Storage } from "../storage/types";
-import { effectiveFacts } from "./facts";
+import { describeFacts, effectiveFacts } from "./facts";
 
 export interface ContinuityCheck {
   /** What the check is about, so tests and the renderer can group them. */
-  kind: "absent_status" | "item_holder" | "already_dead" | "fact_not_updated";
+  kind: "absent_status" | "item_holder" | "already_dead" | "fact_not_updated" | "unread_page";
   entity: Pick<Entity, "id" | "slug" | "name">;
   text: string;
   /** Built from a secret fact the PC doesn't know: shown in the GM ONLY block. */
@@ -119,6 +119,28 @@ export async function updateChecks(
         });
       }
     }
+  }
+  return out;
+}
+
+/**
+ * A page an update or secret named that the GM hadn't read this session and that wasn't in the scene. The write is
+ * kept; the check shows what the page says now (summary and public quick facts, secret facts in GM ONLY) so the GM
+ * can confirm the update fits it, and fix it if not.
+ */
+export async function unreadChecks(storage: Storage, campaign: Campaign, pages: Entity[], pcId: string | null): Promise<ContinuityCheck[]> {
+  const out: ContinuityCheck[] = [];
+  for (const e of pages) {
+    const facts = await describeFacts(storage, e, campaign.id, pcId);
+    const line = (fs: typeof facts) => (fs.length ? ` Quick facts: ${fs.map((f) => `${f.label}: ${f.text}`).join(" · ")}.` : "");
+    out.push({
+      kind: "unread_page",
+      entity: brief(e),
+      secret: false,
+      text: `${e.name} wasn't read this session, so check your update against its page now: ${e.summary.trim() || "(no summary)"}${line(facts.filter((f) => !f.secret))} If it clashes, supersede or retract the update.`,
+    });
+    const hidden = facts.filter((f) => f.secret);
+    if (hidden.length) out.push({ kind: "unread_page", entity: brief(e), secret: true, text: `${e.name}, secret quick facts:${line(hidden).replace(" Quick facts:", "")}` });
   }
   return out;
 }

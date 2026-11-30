@@ -29,6 +29,7 @@ const SPEC_TOOLS = [
   "open_campaign",
   "get_context",
   "who_knows",
+  "amend_log",
   "read_entity",
   "search_wiki",
   "log_scene",
@@ -82,7 +83,7 @@ async function playthrough() {
 }
 
 describe("M3: the server exposes every tool in the spec", () => {
-  it("lists all 22 tools in the spec (update_campaign, update_world and who_knows included), each with a description and a JSON schema generated from Zod", async () => {
+  it("lists all 23 tools in the spec (update_campaign, update_world, who_knows and amend_log included), each with a description and a JSON schema generated from Zod", async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...SPEC_TOOLS].sort());
@@ -214,9 +215,10 @@ describe("M3 acceptance: refusals tell Claude how to fix the call", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/Refused \(read_before_write\)\.\*\* Read rickard-snow before writing to it: call read_entity\("rickard-snow"\) or include it in get_context, then retry\./);
 
-    const logged = await g.call("log_scene", { campaign_id: g.campaignId, summary: "x", present: ["Marro"], updates: [{ entities: ["marro"], type: "new-fact", severity: "minor", body: "y" }] });
-    expect(logged.text).toMatch(/Update 1 \*\*refused \(read_before_write\)\*\*: Read marro before writing/);
-    expect(logged.text).toContain("Fix the refused updates and log them again");
+    // log_scene keeps an update about an unread page and shows the page so the GM can check it (coherence round A).
+    const logged = await g.call("log_scene", { campaign_id: g.campaignId, summary: "x", present: ["Marro"], updates: [{ entities: ["rickard-snow"], type: "new-fact", severity: "minor", body: "y" }] });
+    expect(logged.text).toMatch(/1 update\(s\) stored, 0 refused/);
+    expect(logged.text).toMatch(/Rickard Snow wasn't read this session, so check your update against its page now: Sellsword captain/);
   });
 
   it("locked section: says it is locked and how to propose the change instead", async () => {
