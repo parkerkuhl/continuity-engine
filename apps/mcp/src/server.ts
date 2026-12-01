@@ -551,7 +551,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           ...(a.story_time && { storyTime: a.story_time }),
         });
         if (!r.ok) return refused(r.refusal);
-        let text = md.renderLogged(r.value);
+        let text = md.renderLogged(r.value, { reanchor: !a.next });
         let nextScene: string | null = null;
         if (a.next) {
           const n = await engine.getContext({ sessionId: s.value, present: a.next.present, ...(a.next.place && { place: a.next.place }), threads: a.next.threads });
@@ -591,7 +591,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       description: "Stores the PC sheet at character creation, the story's as-of moment, or a settings change the user asks for with (OOC) settings. Fields are merged into what is stored. Changes during a scene go in log_scene's pc_changes instead.",
       inputSchema: {
         campaign_id: campaignId,
-        settings: CampaignSettings.optional().describe("settings fields to change: genre, tone, difficulty, length, pacing, dice, turn_length, lines, veils"),
+        settings: CampaignSettings.optional().describe("settings fields to change: genre, tone, difficulty, length, pacing, dice, turn_length, lines, veils, tells (\"off\" drops the built-in stock-phrase list from the phrases to avoid)"),
         as_of: z.string().optional().describe("the story's current moment, for the era rule"),
         pc_sheet: PcSheetData.passthrough().optional().describe("PC sheet fields to set: name, stats, health, stress, inventory, bonds, trackers, flaw_notes"),
       },

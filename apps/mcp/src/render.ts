@@ -25,6 +25,8 @@ import type {
   Campaign,
   PcSheet,
   WhoKnows,
+  VoiceReminder,
+  BeforeYouWrite,
 } from "@continuity/core";
 
 export const GM_ONLY = "## GM ONLY (secrets: don't show the player unless spoilers are on and they ask)";
@@ -106,18 +108,10 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
   if (c.asOfStoryTime) settings.unshift(`- as of: ${c.asOfStoryTime}`);
   if (o.storyNow && o.storyNow !== c.asOfStoryTime) settings.unshift(`- story now: ${o.storyNow} (the latest logged scene)`);
   if (settings.length) lines.push("", "## Settings", ...settings);
-  if (o.voiceAnchor) {
-    const a = o.voiceAnchor;
-    lines.push("", "## Voice anchor", `Interior level: ${a.interiorLevel}`, a.profileMd, "", "Sample:", `> ${a.sampleVerbatim.replace(/\n/g, "\n> ")}`);
-    if (a.avoidList.length) lines.push(`Avoid: ${a.avoidList.join("; ")}`);
-    if (a.voiceRulings.length) lines.push("Voice rulings:", ...a.voiceRulings.map((r) => `- "${r}"`));
-  }
   if (o.pcSheet) lines.push("", "## PC sheet", "```json", JSON.stringify(o.pcSheet.data, null, 2), "```");
+  lines.push("", "## Pinned: load guide", guide.replace(/^(#+) /gm, "#$1 "));
   lines.push("", "## Open threads", ...(o.openThreads.length ? o.openThreads.map((t) => `- ${t.title}${t.bodyMd ? `: ${t.bodyMd}` : ""}`) : ["None."]));
   if (o.staleThreads.length) lines.push("", "## Threads gone quiet (bring one back soon: pay it off, move it, or resolve it)", ...staleLines(o.staleThreads));
-  if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
-  if (o.chapterScenes.length)
-    lines.push("", `## This chapter so far (ch-${String(c.currentChapter).padStart(2, "0")})`, ...o.chapterScenes.map((sc) => `- Scene ${sc.number}: ${sc.summaryMd}`));
   if (o.missingToPc.length)
     lines.push(
       "",
@@ -133,7 +127,11 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
       ...o.missingVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}, in ${x.scenes} scenes)`),
     );
   lines.push("", "## Rulings", ...(o.rulings.length ? o.rulings.map((r) => `- "${r.text}"${r.origin === "user_edit" ? " (from a page edit)" : ""}`) : ["None yet."]));
-  lines.push("", "## Pinned: load guide", guide.replace(/^(#+) /gm, "#$1 "));
+  // The story so far and the voice come last: the freshest text in a new chat is where to pick up and how to sound.
+  if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
+  if (o.chapterScenes.length)
+    lines.push("", `## This chapter so far (ch-${String(c.currentChapter).padStart(2, "0")})`, ...o.chapterScenes.map((sc) => `- Scene ${sc.number}: ${sc.summaryMd}`));
+  if (o.voiceAnchor && o.voice) lines.push("", "## Voice anchor (write every reply against this)", o.voiceAnchor.profileMd, "", ...voiceLines(o.voice));
   return lines.join("\n");
 }
 
@@ -159,9 +157,8 @@ function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; 
     }${e.status === "proposed" ? " — PROPOSED page: drafted by the GM, not yet approved by the user" : ""}`,
   ];
   open.push(...extra);
-  // The voice card goes first, so every line the character speaks is written against it.
+  // The voice card is left out here: it goes in the closing Before you write block (beforeYouWrite).
   const voiceItem = e.type === "character" ? findVoiceSection(ctx.items.flatMap((i) => (i.kind === "section" ? [i.section] : []))) : undefined;
-  if (voiceItem?.bodyMd.trim()) open.push(`**Speaks like:** ${voiceItem.bodyMd.trim().replace(/\n+/g, " ")}`);
   const secret: string[] = [];
   const updates: string[] = [];
   const openFacts = ctx.facts.filter((f) => !f.secret);
@@ -207,12 +204,6 @@ export function renderContext(c: SceneContext): string {
   if (c.agendas.length) secret.push("### Off-screen agendas of those present (what they want and are doing now)", ...c.agendas.map((a) => `- **${a.entity.name}**: ${a.note.bodyMd.replace(/\n+/g, " ")}`));
   if (c.threads.length) lines.push("", "## Threads in play", ...c.threads.map(({ thread: t, why }) => `- **${t.title}** (${why}): ${t.bodyMd.replace(/\n+/g, " ")}`));
   if (c.rulings.length) lines.push("", "## Rulings (top precedence)", ...c.rulings.map((r) => `- "${r.text}"`));
-  if (c.voiceAnchor) {
-    const a = c.voiceAnchor;
-    lines.push("", "## Voice (check this scene's prose against the sample)", `> ${a.sampleVerbatim.replace(/\n/g, "\n> ")}`, `Interior level: ${a.interiorLevel}`);
-    if (a.avoidList.length) lines.push(`Avoid: ${a.avoidList.join("; ")}`);
-    if (a.voiceRulings.length) lines.push("Voice rulings:", ...a.voiceRulings.map((r) => `- "${r}"`));
-  }
   const term = (t: SceneContext["glossary"][number]) => `- **${t.term}** (${t.category}): ${t.definition.replace(/\n+/g, " ")}`;
   const openTerms = c.glossary.filter((t) => !t.secret);
   const secretTerms = c.glossary.filter((t) => t.secret);
@@ -225,8 +216,34 @@ export function renderContext(c: SceneContext): string {
     lines.push("", b.open);
     secret.push(...b.secret);
   }
+  const closing = beforeYouWrite(c.beforeYouWrite);
+  lines.push(...closing.open);
+  secret.push(...closing.secret);
   if (secret.length) lines.push("", "---", GM_ONLY, ...secret);
   return lines.join("\n");
+}
+
+export const BEFORE_YOU_WRITE = "## Before you write (check your draft against this before posting)";
+
+/** The voice anchor's lines, shared by get_context, log_scene and open_campaign (SPEC "Re-anchoring"). */
+function voiceLines(v: VoiceReminder): string[] {
+  const out = ["Sample (match its rhythm, diction and distance; imitate the manner, never reuse its phrases):", `> ${v.sample.replace(/\n/g, "\n> ")}`, `Interior level: ${v.interiorLevel}`];
+  if (v.voiceRulings.length) out.push("Voice rulings (they outrank the sample):", ...v.voiceRulings.map((r) => `- "${r}"`));
+  if (v.avoid.length) out.push(`Avoid these phrases: ${v.avoid.join("; ")}`);
+  if (v.habits.length) out.push(`Avoid these habits: ${v.habits.join("; ")}`);
+  return out;
+}
+
+/** The closing block of a scene's context: last before GM ONLY, where it is read most. Secret facts go to GM ONLY. */
+function beforeYouWrite(b: BeforeYouWrite): { open: string[]; secret: string[] } {
+  const open: string[] = [];
+  const openFacts = b.facts.filter((f) => !f.secret);
+  const secretFacts = b.facts.filter((f) => f.secret);
+  if (b.voice) open.push("### Voice", ...voiceLines(b.voice));
+  if (b.voiceCards.length) open.push("### Voices in this scene (every line they speak follows their card)", ...b.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
+  if (openFacts.length) open.push("### Facts to honor", ...openFacts.map((f) => `- ${f.text}`));
+  const secret = secretFacts.length ? ["### Facts to honor that the PC doesn't know", ...secretFacts.map((f) => `- ${f.text}`)] : [];
+  return { open: open.length ? ["", BEFORE_YOU_WRITE, ...open] : [], secret };
 }
 
 export function renderEntity(page: EntityPage, ctx: EntityContext, view: "gm" | "player", pcKnows: Set<string>): string {
@@ -266,7 +283,7 @@ export function renderStoredPage(p: EntityPage, note: string): string {
   return lines.join("\n");
 }
 
-export function renderLogged(r: SceneLogged): string {
+export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}): string {
   const lines = [`# Scene ${sceneTag(r.scene.chapter, r.scene.number)} logged`];
   const stored = r.results.filter((x) => x.ok);
   const refused = r.results.filter((x) => !x.ok);
@@ -296,6 +313,7 @@ export function renderLogged(r: SceneLogged): string {
   if (openChecks.length) lines.push("", "Continuity checks (fix these in this turn):", ...openChecks.map((x) => `- ${x.text}`));
   if (secretChecks.length) lines.push("", "---", GM_ONLY, "Continuity checks on secret facts:", ...secretChecks.map((x) => `- ${x.text}`));
   if (r.voiceAuditDue) lines.push("", "Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, check each recurring NPC's lines against their voice card, and correct any drift silently.");
+  if (opts.reanchor && r.voice) lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...voiceLines(r.voice));
   return lines.join("\n");
 }
 
