@@ -23,9 +23,9 @@ describe("voice sample in MCP results", () => {
     const r = await engine.getContext({ sessionId, present: ["ana"] });
     if (!r.ok) throw new Error(r.refusal.message);
     const text = renderContext(r.value);
-    expect(text).toContain("## Voice (check this scene's prose against the sample)");
+    expect(text).toContain("## Before you write (check your draft against this before posting)");
     expect(text).toContain("> Rain on the wall.\n> Then nothing.");
-    expect(text).toContain("Avoid: triplets");
+    expect(text).toContain("Avoid these phrases: triplets; a testament to");
     expect(text).toContain('- "Colder."');
   });
 

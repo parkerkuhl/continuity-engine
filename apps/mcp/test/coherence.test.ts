@@ -105,7 +105,7 @@ describe("Coherence round A over MCP", () => {
     expect(e.isError).toBe(false);
   });
 
-  it("get_context leads a character with its voice card, and open_campaign asks for missing ones", async () => {
+  it("get_context closes with the voice cards of those present, and open_campaign asks for missing ones", async () => {
     const { call, campaignId } = await play();
     for (let i = 0; i < 3; i++) await call("log_scene", { campaign_id: campaignId, summary: `Scene ${i}.`, present: ["Marro", "Hesse"], updates: [] });
     const opened = await call("open_campaign", { campaign_id: campaignId });
@@ -115,7 +115,7 @@ describe("Coherence round A over MCP", () => {
     const ed = await call("edit_entity", { campaign_id: campaignId, entity: "Hesse", sections: [{ key: "voice", heading: "Voice", body: "Short sentences. Calls him little brother." }] });
     expect(ed.isError).toBe(false);
     const c = await call("get_context", { campaign_id: campaignId, present: ["Hesse"] });
-    expect(c.text).toContain("**Speaks like:** Short sentences. Calls him little brother.");
+    expect(c.text).toContain("- **Hesse:** Short sentences. Calls him little brother.");
     expect(c.text.match(/Short sentences/g)).toHaveLength(1);
   });
 

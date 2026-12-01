@@ -112,7 +112,7 @@ In a long game the voice drifts toward generic prose, mostly because each turn s
 
 **Reloading:** silently reload the voice skill or profile and re-read the anchor at every chapter opening, at the start of every session, and at every audit.
 
-**Before every scene:** read the voice block in `get_context` and write the scene against that sample and avoid list.
+**Before every scene:** read the Before you write block at the end of `get_context` and write the scene against that sample, the voice cards of those present and the phrases to avoid. Before posting each reply, check the draft against it once more. Inside a long scene, call `refresh_voice` before every third reply to get the block back fresh. The avoid list includes built-in stock phrases unless the campaign's `tells` setting is off.
 
 **The audit:** after every 3 to 5 scenes, and always at a chapter opening, run a silent audit. `log_scene` says when one is due, and so does `close_chapter`. Land it on a natural break (the end of a scene, a breather), never in the middle of action.
 

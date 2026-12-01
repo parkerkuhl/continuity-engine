@@ -37,6 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
+import { factsToHonor, voiceCards, voiceReminder, type BeforeYouWrite, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -236,6 +237,8 @@ export interface CampaignOpened {
   missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
   /** The story's "now": the latest logged scene's story time, or the campaign's as-of moment. */
   storyNow: string | null;
+  /** The voice anchor's lines with the phrases to avoid (built-in tells included unless off), shown last. */
+  voice: VoiceReminder | null;
 }
 
 /** What `RulesEngine.health` returns for the GM health page. */
@@ -279,6 +282,8 @@ export interface SceneContext {
   agendas: { entity: Pick<Entity, "id" | "slug" | "name">; note: GmNote }[];
   /** Where the scene sits in the story's rhythm, from logged scenes only. */
   pacing: Pacing;
+  /** The closing block (SPEC "Re-anchoring"): voice, voice cards of those present, facts to honor. */
+  beforeYouWrite: BeforeYouWrite;
 }
 
 /** The pacing line in get_context. Counts are of logged scenes; null where there is nothing to count yet. */
@@ -338,6 +343,8 @@ export interface SceneLogged {
   voiceAuditDue: boolean;
   /** Continuity checks on who was present and on the stored updates (SPEC "Continuity checks"). */
   checks: ContinuityCheck[];
+  /** The voice lines that close the result when no `next` scene is loaded (SPEC "Re-anchoring"). */
+  voice: VoiceReminder | null;
 }
 
 /** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
@@ -441,11 +448,12 @@ export class RulesEngine {
     const since = previous ? (previous.closedAt ?? previous.openedAt) : await this.campaignCreatedAt(campaignId);
     const changes = await this.changeFeed(campaign, since);
     const unloggedScene = await this.unloggedScene(campaignId);
+    const anchor = await this.storage.getVoiceAnchor(campaignId);
     return ok({
       session,
       campaign: (await this.storage.getCampaign(campaignId))!,
       world: (await this.storage.getWorld(campaign.worldId))!,
-      voiceAnchor: await this.storage.getVoiceAnchor(campaignId),
+      voiceAnchor: anchor,
       pcSheet: await this.storage.getPcSheet(campaignId),
       openThreads: await this.storage.listThreads(campaignId, "open"),
       chapters: await this.storage.listChapters(campaignId),
@@ -458,6 +466,7 @@ export class RulesEngine {
       staleThreads: await this.staleThreads(campaign),
       storyNow: await this.storyNow(campaign),
       missingVoice: await this.missingVoice(campaign),
+      voice: voiceReminder(anchor, campaign.settings),
     });
   }
 
@@ -741,6 +750,13 @@ export class RulesEngine {
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
     for (const e of all) entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
+    const anchor = await this.storage.getVoiceAnchor(campaign.id);
+    // Facts to honor: the PC first, then the others present, then the place.
+    const honorOrder = [
+      ...entities.filter((c) => c.entity.id === pcId),
+      ...entities.filter((c) => c.entity.id !== pcId && c.entity.id !== place?.id),
+      ...entities.filter((c) => c.entity.id === place?.id),
+    ];
     const texts = [
       ...rulings.map((r) => r.text),
       ...entities.flatMap((c) => [
@@ -782,7 +798,7 @@ export class RulesEngine {
       scene,
       entities,
       rulings,
-      voiceAnchor: await this.storage.getVoiceAnchor(campaign.id),
+      voiceAnchor: anchor,
       glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
       warnings,
       recap: { now: await this.storyNow(campaign), asOf: campaign.asOfStoryTime ?? null, recent },
@@ -791,6 +807,38 @@ export class RulesEngine {
       checks: await presenceChecks(this.storage, campaign, present.value, place, pcId),
       agendas: await this.presentAgendas(campaign, present.value),
       pacing: await this.pacing(campaign, scene, place),
+      beforeYouWrite: {
+        voice: voiceReminder(anchor, campaign.settings),
+        voiceCards: voiceCards(entities, pcId, findVoiceSection),
+        facts: factsToHonor(honorOrder),
+      },
+    });
+  }
+
+  /**
+   * The Before you write block for the scene in progress, without opening a new one (MCP `refresh_voice`, SPEC
+   * "Re-anchoring"): a scene runs several turns, so the GM re-reads it mid-scene. Uses the unlogged scene's cast and
+   * place, or the last logged scene's when none is open. Records no reads and writes nothing.
+   */
+  async refreshVoice(input: { sessionId: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const scene = (await this.storage.getLatestScene(campaign.id)) ?? null;
+    const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    const ids = scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
+    const entities: EntityContext[] = [];
+    for (const id of ids) {
+      const e = await this.storage.getEntity(id);
+      if (e && e.status !== "rejected") entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
+    }
+    return ok({
+      scene,
+      beforeYouWrite: {
+        voice: voiceReminder(await this.storage.getVoiceAnchor(campaign.id), campaign.settings),
+        voiceCards: voiceCards(entities, pcId, findVoiceSection),
+        facts: factsToHonor(entities),
+      },
     });
   }
 
@@ -1337,7 +1385,7 @@ export class RulesEngine {
     const leakPages = new Map<string, Entity>([...present.value, ...(place ? [place] : [])].map((e) => [e.id, e]));
     for (const u of stored) for (const id of u.entityIds) if (!leakPages.has(id)) { const e = await this.storage.getEntity(id); if (e) leakPages.set(id, e); }
     checks.push(...(await this.leakChecks(campaign, [...leakPages.values()], shown, new Set(stored.map((u) => u.id)), pcId)));
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks });
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings) });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */

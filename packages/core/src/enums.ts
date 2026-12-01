@@ -78,6 +78,8 @@ export const CampaignSettings = z
     turn_length: z.string(),
     lines: z.array(z.string()),
     veils: z.array(z.string()),
+    /** "off" leaves the built-in default-voice tells out of the phrases to avoid (SPEC "Re-anchoring"). */
+    tells: z.enum(["on", "off"]),
   })
   .partial();
 export type CampaignSettings = z.infer<typeof CampaignSettings>;
