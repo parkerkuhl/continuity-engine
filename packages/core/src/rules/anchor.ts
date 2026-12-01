@@ -3,12 +3,18 @@
  * and the facts to honor sit where the model attends most, instead of in the middle of a long reply.
  */
 import type { CampaignSettings } from "../enums";
-import type { Entity, Update, VoiceAnchor } from "../storage/types";
+import type { Entity, Update, VoiceAnchor, VoicePassage } from "../storage/types";
 import type { EntityContext } from "./precedence";
 import tells from "./tells.json";
 
 /** Built-in default-voice tells: literal phrases (counted by the drift measure) and habits (described only). */
 export const DEFAULT_TELLS: { phrases: readonly string[]; habits: readonly string[] } = tells;
+
+/** A favorite passage is at most this many words (SPEC "Favorite passages"). */
+export const PASSAGE_WORDS = 150;
+/** Favorite passages per scene: pinned ones first (up to MAX_PINNED_SHOWN), then rotation fills up to this many. */
+export const PASSAGES_PER_SCENE = 2;
+export const MAX_PINNED_SHOWN = 3;
 
 /** At most this many facts to honor per scene. */
 export const FACTS_TO_HONOR = 8;
@@ -38,8 +44,17 @@ export interface VoiceReminder {
   habits: string[];
 }
 
+/** A favorite passage as the closing block shows it. */
+export interface PassageExample {
+  id: string;
+  body: string;
+  pinned: boolean;
+}
+
 export interface BeforeYouWrite {
   voice: VoiceReminder | null;
+  /** Two or three favorite passages: pinned first, then a rotation by logged scene count. */
+  passages: PassageExample[];
   voiceCards: VoiceCard[];
   facts: FactToHonor[];
 }
@@ -114,4 +129,24 @@ export function voiceCards(entities: EntityContext[], pcId: string | null, findV
     if (card) out.push({ entity: ref(c.entity), body: card });
   }
   return out;
+}
+
+export const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).length;
+
+/**
+ * The favorite passages for one scene: every pinned one (up to MAX_PINNED_SHOWN), then unpinned ones in rotation
+ * until there are PASSAGES_PER_SCENE. `turn` is the number of logged scenes, so the examples change each scene.
+ * Retired passages are never shown.
+ */
+export function pickPassages(all: VoicePassage[], turn: number): PassageExample[] {
+  const live = all.filter((p) => !p.retired);
+  const pinned = live.filter((p) => p.pinned).slice(0, MAX_PINNED_SHOWN);
+  const rest = live.filter((p) => !p.pinned);
+  const want = Math.min(Math.max(PASSAGES_PER_SCENE - pinned.length, 0), rest.length);
+  const picks = [...pinned];
+  if (want > 0) {
+    const start = (Math.max(turn, 0) * PASSAGES_PER_SCENE) % rest.length;
+    for (let i = 0; i < want; i++) picks.push(rest[(start + i) % rest.length]!);
+  }
+  return picks.map((p) => ({ id: p.id, body: p.bodyMd, pinned: p.pinned }));
 }

@@ -27,6 +27,8 @@ import type {
   WhoKnows,
   VoiceReminder,
   BeforeYouWrite,
+  PassageExample,
+  VoicePassage,
 } from "@continuity/core";
 
 export const GM_ONLY = "## GM ONLY (secrets: don't show the player unless spoilers are on and they ask)";
@@ -129,9 +131,17 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
   lines.push("", "## Rulings", ...(o.rulings.length ? o.rulings.map((r) => `- "${r.text}"${r.origin === "user_edit" ? " (from a page edit)" : ""}`) : ["None yet."]));
   // The story so far and the voice come last: the freshest text in a new chat is where to pick up and how to sound.
   if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
+  if (o.recap) {
+    const approved = o.recap.recapStatus === "approved";
+    lines.push(
+      "",
+      `## Where the story stands: recap of ch-${String(o.recap.number).padStart(2, "0")} (${approved ? "approved by the user: it wins over anything you remember" : "written by the GM, not yet approved by the user"})`,
+      o.recap.recapMd,
+    );
+  }
   if (o.chapterScenes.length)
     lines.push("", `## This chapter so far (ch-${String(c.currentChapter).padStart(2, "0")})`, ...o.chapterScenes.map((sc) => `- Scene ${sc.number}: ${sc.summaryMd}`));
-  if (o.voiceAnchor && o.voice) lines.push("", "## Voice anchor (write every reply against this)", o.voiceAnchor.profileMd, "", ...voiceLines(o.voice));
+  if (o.voiceAnchor && o.voice) lines.push("", "## Voice anchor (write every reply against this)", o.voiceAnchor.profileMd, "", ...voiceLines(o.voice), ...passageLines(o.passages));
   return lines.join("\n");
 }
 
@@ -243,12 +253,25 @@ function voiceLines(v: VoiceReminder): string[] {
   return out;
 }
 
+/** Favorite passages, quoted: the manner to match, never phrases to reuse (SPEC "Favorite passages"). */
+function passageLines(ps: PassageExample[]): string[] {
+  if (!ps.length) return [];
+  return ["Favorite passages (the user picked these; match their manner, never reuse their phrases):", ...ps.map((p) => `> ${p.body.replace(/\n/g, "\n> ")}`)];
+}
+
+/** save_passage: the favorite stored (or already there). */
+export function renderPassageSaved(r: { passage: VoicePassage; total: number; existing: boolean }): string {
+  return r.existing
+    ? `That passage is already a favorite (${r.total} saved). Nothing changed.`
+    : `Saved as a favorite (${r.total} saved). Two or three come back in every Before you write block; the user can pin or retire them on the campaign's Voice card.`;
+}
+
 /** The closing block of a scene's context: last before GM ONLY, where it is read most. Secret facts go to GM ONLY. */
 function beforeYouWrite(b: BeforeYouWrite): { open: string[]; secret: string[] } {
   const open: string[] = [];
   const openFacts = b.facts.filter((f) => !f.secret);
   const secretFacts = b.facts.filter((f) => f.secret);
-  if (b.voice) open.push("### Voice", ...voiceLines(b.voice));
+  if (b.voice) open.push("### Voice", ...voiceLines(b.voice), ...passageLines(b.passages));
   if (b.voiceCards.length) open.push("### Voices in this scene (every line they speak follows their card)", ...b.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
   if (openFacts.length) open.push("### Facts to honor", ...openFacts.map((f) => `- ${f.text}`));
   const secret = secretFacts.length ? ["### Facts to honor that the PC doesn't know", ...secretFacts.map((f) => `- ${f.text}`)] : [];
@@ -396,6 +419,15 @@ export function renderChapterClosed(r: ChapterClosed): string {
   );
   if (r.staleThreads.length) lines.push("", "## Threads gone quiet (plan where each comes back, or resolve it in log_scene thread_changes)", ...staleLines(r.staleThreads));
   lines.push("", "## Voice audit", r.voiceAuditDue ? `- [ ] Due (${r.scenesSinceAudit} scenes since the last one).` : "- Not due.");
+  lines.push(
+    "",
+    "## Recap",
+    r.chapter.recapMd.trim()
+      ? "- Stored as proposed. The user can approve or edit it on the Story so far page; the next chat uses it either way."
+      : "- [ ] None given. The next chat will only have the one-paragraph summary: next time pass `recap` to close_chapter.",
+  );
+  const tellUser = `## Tell the user, after the checklist\n"Chapter ${r.chapter.number} is closed. Start a new chat for chapter ${r.nextChapter}: it picks up from the recap${r.chapter.recapMd.trim() ? ", which you can approve or edit on the Story so far page" : ""}."`;
+  lines.push("", tellUser);
   if (r.agendas.length || r.missingAgendas.length) {
     lines.push("", "---", GM_ONLY, "### Advance off-screen agendas (gm_write kind agenda, key the character's slug): what did each do this chapter while the PC wasn't looking?");
     for (const a of r.agendas) lines.push(`- [ ] ${a.entity?.name ?? a.note.key}: ${a.note.bodyMd.replace(/\n+/g, " ")}`);

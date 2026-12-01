@@ -11,6 +11,7 @@ import {
   Depth,
   EntityType,
   GmNoteKind,
+  PASSAGE_WORDS,
   PcSheetData,
   RulesEngine,
   SeverityPolicy,
@@ -588,16 +589,50 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     "close_chapter",
     {
       title: "Close chapter",
-      description: "Call at chapter end. Returns a checklist (summaries to refresh, clocks to advance, voice audit); work through it with edit_entity and gm_write.",
-      inputSchema: { campaign_id: campaignId, title: z.string().min(1), summary: z.string().min(1) },
+      description:
+        "Call at chapter end with a recap for the next chat. Returns a checklist (summaries to refresh, clocks to advance, voice audit); work through it with edit_entity and gm_write, then tell the user to start a new chat for the next chapter.",
+      inputSchema: {
+        campaign_id: campaignId,
+        title: z.string().min(1),
+        summary: z.string().min(1).describe("one paragraph for the chapter list"),
+        recap: z
+          .string()
+          .optional()
+          .describe(
+            "what the next chat starts from, in Markdown: what happened, where each recurring character stands now, open threads and promises, and a tone note. Only what the PC knows; secrets stay in GM notes. The user may approve or edit it in the web app.",
+          ),
+      },
     },
     (a) =>
       guard(async () => {
         const s = await session(a.campaign_id);
         if (!s.ok) return refused(s.refusal);
-        const r = await engine.closeChapter({ sessionId: s.value, title: a.title, summary: a.summary });
+        const r = await engine.closeChapter({ sessionId: s.value, title: a.title, summary: a.summary, ...(a.recap !== undefined && { recap: a.recap }) });
         if (!r.ok) return refused(r.refusal);
-        return reply(md.renderChapterClosed(r.value), { chapter: r.value.chapter.number, status: "confirmed", voice_audit_due: r.value.voiceAuditDue });
+        return reply(md.renderChapterClosed(r.value), {
+          chapter: r.value.chapter.number,
+          status: "confirmed",
+          recap: r.value.chapter.recapStatus,
+          next_chapter: r.value.nextChapter,
+          voice_audit_due: r.value.voiceAuditDue,
+        });
+      })(),
+  );
+
+  server.registerTool(
+    "save_passage",
+    {
+      title: "Save favorite passage",
+      description: `On (OOC) favorite: saves a passage of your narration the user liked as a style example (by default your last narration, trimmed to the part they liked, at most ${PASSAGE_WORDS} words). Two or three favorites come back in every Before you write block.`,
+      inputSchema: { campaign_id: campaignId, passage: z.string().min(1).describe("the passage word for word as you posted it") },
+    },
+    (a) =>
+      guard(async () => {
+        const s = await session(a.campaign_id);
+        if (!s.ok) return refused(s.refusal);
+        const r = await engine.savePassage({ sessionId: s.value, passage: a.passage });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderPassageSaved(r.value), { passage_id: r.value.passage.id, existing: r.value.existing, favorites: r.value.total });
       })(),
   );
 

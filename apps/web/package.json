@@ -10,6 +10,7 @@
     "start": "next start -p 3100",
     "typecheck": "tsc -p tsconfig.json",
     "e2e": "node e2e/run.mjs",
+    "e2e:recaps": "node e2e/recaps-favorites.mjs",
     "e2e:remote": "tsx e2e/remote.ts"
   },
   "dependencies": {

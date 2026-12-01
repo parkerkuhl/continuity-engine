@@ -22,6 +22,7 @@ import type {
   EditKind,
   EntityType,
   ObjectType,
+  RecapStatus,
   SeverityPolicy,
   Source,
   Visibility,
@@ -282,7 +283,23 @@ export interface Chapter {
   title: string;
   summaryMd: string;
   closedAt: string | null;
+  /** SPEC "Chapter recaps": what a new chat starts from. Empty when the GM wrote none. */
+  recapMd: string;
+  recapStatus: RecapStatus;
 }
+export type ChapterPatch = Partial<Pick<Chapter, "title" | "summaryMd" | "recapMd" | "recapStatus">>;
+
+/** SPEC "Favorite passages": a style example the user picked. */
+export interface VoicePassage {
+  id: string;
+  campaignId: string;
+  bodyMd: string;
+  sceneId: string | null;
+  pinned: boolean;
+  retired: boolean;
+  createdAt: string;
+}
+export type VoicePassagePatch = Partial<Pick<VoicePassage, "bodyMd" | "pinned" | "retired">>;
 
 export interface GmNote {
   id: string;
@@ -387,8 +404,19 @@ export interface Storage {
   createThread(input: { campaignId: string; title: string; bodyMd?: string; tags?: string[]; openedChapter?: number | null }, meta: WriteMeta): Promise<Thread>;
   updateThread(id: string, patch: ThreadPatch, meta: WriteMeta): Promise<Thread>;
   listThreads(campaignId: string, state?: Thread["state"]): Promise<Thread[]>;
-  createChapter(input: { campaignId: string; number: number; title: string; summaryMd: string; closedAt?: string | null }, meta: WriteMeta): Promise<Chapter>;
+  createChapter(
+    input: { campaignId: string; number: number; title: string; summaryMd: string; closedAt?: string | null; recapMd?: string; recapStatus?: RecapStatus },
+    meta: WriteMeta,
+  ): Promise<Chapter>;
+  getChapter(id: string): Promise<Chapter | null>;
+  updateChapter(id: string, patch: ChapterPatch, meta: WriteMeta): Promise<Chapter>;
   listChapters(campaignId: string): Promise<Chapter[]>;
+  // favorite passages
+  createPassage(input: { campaignId: string; bodyMd: string; sceneId?: string | null; pinned?: boolean; createdAt?: string }, meta: WriteMeta): Promise<VoicePassage>;
+  getPassage(id: string): Promise<VoicePassage | null>;
+  updatePassage(id: string, patch: VoicePassagePatch, meta: WriteMeta): Promise<VoicePassage>;
+  /** Oldest first; retired ones only with includeRetired. */
+  listPassages(campaignId: string, opts?: { includeRetired?: boolean }): Promise<VoicePassage[]>;
   createGmNote(input: Omit<GmNote, "id">, meta: WriteMeta): Promise<GmNote>;
   updateGmNote(id: string, patch: Partial<Pick<GmNote, "bodyMd" | "data">>, meta: WriteMeta): Promise<GmNote>;
   listGmNotes(campaignId: string): Promise<GmNote[]>;

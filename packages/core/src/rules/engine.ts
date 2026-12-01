@@ -37,7 +37,7 @@ import { exportWorld, exportWorldImages, importWorld, type Files } from "../mark
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
-import { factsToHonor, voiceCards, voiceReminder, type BeforeYouWrite, type VoiceReminder } from "./anchor";
+import { PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -48,6 +48,7 @@ import type {
   Thread,
   TimelineEntry,
   VoiceAnchor,
+  VoicePassage,
   World,
   Campaign,
   Entity,
@@ -211,6 +212,8 @@ export interface ChapterClosed {
   agendas: { note: GmNote; entity: Entity | null }[];
   /** Recurring characters with no agenda yet. */
   missingAgendas: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  /** The chapter the next chat opens on; the GM tells the user to start a new chat for it (SPEC "Chapter recaps"). */
+  nextChapter: number;
 }
 
 export interface CampaignOpened {
@@ -239,6 +242,10 @@ export interface CampaignOpened {
   storyNow: string | null;
   /** The voice anchor's lines with the phrases to avoid (built-in tells included unless off), shown last. */
   voice: VoiceReminder | null;
+  /** The newest closed chapter's recap, word for word (SPEC "Chapter recaps"); null when none was written. */
+  recap: Chapter | null;
+  /** Favorite passages for this chat's first scene (SPEC "Favorite passages"). */
+  passages: PassageExample[];
 }
 
 /** What `RulesEngine.health` returns for the GM health page. */
@@ -467,7 +474,17 @@ export class RulesEngine {
       storyNow: await this.storyNow(campaign),
       missingVoice: await this.missingVoice(campaign),
       voice: voiceReminder(anchor, campaign.settings),
+      recap: [...(await this.storage.listChapters(campaignId))].reverse().find((ch) => ch.recapMd.trim()) ?? null,
+      passages: await this.passagesFor(campaign),
     });
+  }
+
+  /** Favorite passages for the next scene: pinned first, then a rotation by how many scenes are logged. */
+  private async passagesFor(campaign: Campaign): Promise<PassageExample[]> {
+    const all = await this.storage.listPassages(campaign.id);
+    if (!all.length) return [];
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt).length;
+    return pickPassages(all, logged);
   }
 
   /** The story's "now": the story time of the latest logged scene that has one, else the campaign's as-of moment. */
@@ -707,6 +724,10 @@ export class RulesEngine {
         return v.objectId === campaign.id ? [{ key: "(campaign)", entity: null, label: "campaign settings" }] : [];
       case "world":
         return v.objectId === campaign.worldId ? [{ key: "(world)", entity: null, label: "world" }] : [];
+      case "chapter":
+        return (snap as unknown as Chapter).campaignId === campaign.id ? [{ key: "(chapters)", entity: null, label: "chapter recaps" }] : [];
+      case "voice_passage":
+        return (snap as unknown as VoicePassage).campaignId === campaign.id ? [{ key: "(passages)", entity: null, label: "favorite passages" }] : [];
       case "voice_anchor": {
         // The audit count ticks on every logged scene; that bookkeeping alone isn't a change worth listing.
         const real = v.before === null || changedFields(v.before, v.after).some((f) => f !== "scenesSinceAudit");
@@ -809,6 +830,7 @@ export class RulesEngine {
       pacing: await this.pacing(campaign, scene, place),
       beforeYouWrite: {
         voice: voiceReminder(anchor, campaign.settings),
+        passages: anchor ? await this.passagesFor(campaign) : [],
         voiceCards: voiceCards(entities, pcId, findVoiceSection),
         facts: factsToHonor(honorOrder),
       },
@@ -832,10 +854,12 @@ export class RulesEngine {
       const e = await this.storage.getEntity(id);
       if (e && e.status !== "rejected") entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     }
+    const anchor = await this.storage.getVoiceAnchor(campaign.id);
     return ok({
       scene,
       beforeYouWrite: {
-        voice: voiceReminder(await this.storage.getVoiceAnchor(campaign.id), campaign.settings),
+        voice: voiceReminder(anchor, campaign.settings),
+        passages: anchor ? await this.passagesFor(campaign) : [],
         voiceCards: voiceCards(entities, pcId, findVoiceSection),
         facts: factsToHonor(entities),
       },
@@ -1979,13 +2003,14 @@ export class RulesEngine {
 
   // ================= chapters and GM notes =================
 
-  async closeChapter(input: { sessionId: string; title: string; summary: string }): Promise<Result<ChapterClosed>> {
+  async closeChapter(input: { sessionId: string; title: string; summary: string; recap?: string }): Promise<Result<ChapterClosed>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
     const unlogged = await this.unloggedScene(campaign.id);
     if (unlogged) return refuse("invalid", `${unloggedWarning(unlogged)} Then close the chapter.`);
     const number = campaign.currentChapter;
+    if (input.recap !== undefined && hasLevel2Heading(input.recap)) return refuse("invalid", "Use ### or deeper headings inside the recap, not ##.");
     const updates = (await this.storage.listUpdates(campaign.id, { status: ["confirmed", "proposed"] })).filter((u) => u.chapter === number);
     const ids = [...new Set(updates.flatMap((u) => u.entityIds))];
     const refresh: { entity: Entity; updates: number }[] = [];
@@ -1997,7 +2022,7 @@ export class RulesEngine {
     const ag = await this.agendas(campaign);
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     const chapter = await this.storage.createChapter(
-      { campaignId: campaign.id, number, title: input.title, summaryMd: input.summary, closedAt: new Date().toISOString() },
+      { campaignId: campaign.id, number, title: input.title, summaryMd: input.summary, closedAt: new Date().toISOString(), recapMd: input.recap ?? "" },
       AI("close_chapter"),
     );
     await this.storage.updateCampaign(campaign.id, { currentChapter: number + 1 }, AI("close_chapter"));
@@ -2012,7 +2037,81 @@ export class RulesEngine {
       staleThreads: await this.staleThreads(campaign),
       agendas: ag.agendas,
       missingAgendas: ag.missing,
+      nextChapter: number + 1,
     });
+  }
+
+  // ================= recaps and favorite passages (SPEC "Chapter recaps", "Favorite passages") =================
+
+  /**
+   * The user's decision on a chapter recap (web): approve it as written, or save their own text, which counts as
+   * approved. Approval is optional: an unapproved recap is still used, labeled as not yet approved.
+   */
+  async userEditRecap(input: { chapterId: string; recap?: string; approve?: boolean }): Promise<Result<Chapter>> {
+    const ch = await this.storage.getChapter(input.chapterId);
+    if (!ch) return refuse("not_found", `No chapter ${input.chapterId}.`);
+    const text = input.recap?.trim();
+    if (input.recap !== undefined && !text) return refuse("invalid", "A recap needs some text.");
+    if (text && hasLevel2Heading(text)) return refuse("invalid", "Use ### or deeper headings inside the recap, not ##.");
+    if (text === undefined && !ch.recapMd.trim()) return refuse("invalid", "There is no recap to approve yet. Write one first.");
+    if (text === undefined && !input.approve) return ok(ch);
+    if ((text === undefined || text === ch.recapMd) && ch.recapStatus === "approved") return ok(ch);
+    return ok(
+      await this.storage.updateChapter(ch.id, { ...(text !== undefined && { recapMd: text }), recapStatus: "approved" }, { author: "user", reason: text !== undefined ? "recap edited" : "recap approved" }),
+    );
+  }
+
+  /** MCP `save_passage`: the GM saves a passage the user marked as a favorite. At most PASSAGE_WORDS words. */
+  async savePassage(input: { sessionId: string; passage: string }): Promise<Result<{ passage: VoicePassage; total: number; existing: boolean }>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const checked = await this.checkPassage(campaign, input.passage);
+    if (!checked.ok) return checked;
+    if (checked.value.existing) return ok({ passage: checked.value.existing, total: checked.value.total, existing: true });
+    const scene = await this.storage.getLatestScene(campaign.id);
+    const passage = await this.storage.createPassage({ campaignId: campaign.id, bodyMd: input.passage, sceneId: scene?.id ?? null }, AI("save_passage"));
+    return ok({ passage, total: checked.value.total + 1, existing: false });
+  }
+
+  /** The user's own favorite, pasted in the web app's Voice card. */
+  async userAddPassage(input: { campaignId: string; passage: string }): Promise<Result<VoicePassage>> {
+    const campaign = await this.storage.getCampaign(input.campaignId);
+    if (!campaign) return refuse("not_found", `No campaign ${input.campaignId}.`);
+    const checked = await this.checkPassage(campaign, input.passage);
+    if (!checked.ok) return checked;
+    if (checked.value.existing) return ok(checked.value.existing);
+    return ok(await this.storage.createPassage({ campaignId: campaign.id, bodyMd: input.passage }, { author: "user", reason: "favorite passage added" }));
+  }
+
+  /** Pin, unpin, retire, bring back or reword a favorite passage (web). */
+  async userUpdatePassage(input: { passageId: string; pinned?: boolean; retired?: boolean; passage?: string }): Promise<Result<VoicePassage>> {
+    const p = await this.storage.getPassage(input.passageId);
+    if (!p) return refuse("not_found", `No passage ${input.passageId}.`);
+    const patch: Partial<Pick<VoicePassage, "pinned" | "retired" | "bodyMd">> = {};
+    if (input.pinned !== undefined && input.pinned !== p.pinned) patch.pinned = input.pinned;
+    if (input.retired !== undefined && input.retired !== p.retired) patch.retired = input.retired;
+    if (input.passage !== undefined && input.passage.trim() !== p.bodyMd) {
+      const words = wordCount(input.passage);
+      if (!words) return refuse("invalid", "A passage needs some text.");
+      if (words > PASSAGE_WORDS) return refuse("invalid", `That passage is ${words} words; keep a favorite to ${PASSAGE_WORDS} or fewer.`);
+      patch.bodyMd = input.passage;
+    }
+    if (!Object.keys(patch).length) return ok(p);
+    const what = patch.retired === true ? "retired" : patch.retired === false ? "brought back" : patch.pinned === true ? "pinned" : patch.pinned === false ? "unpinned" : "edited";
+    return ok(await this.storage.updatePassage(p.id, patch, { author: "user", reason: `favorite passage ${what}` }));
+  }
+
+  private async checkPassage(campaign: Campaign, text: string): Promise<Result<{ total: number; existing: VoicePassage | null }>> {
+    const words = wordCount(text);
+    if (!words) return refuse("invalid", "A passage needs some text.");
+    if (words > PASSAGE_WORDS) {
+      return refuse("invalid", `That passage is ${words} words. Keep a favorite to ${PASSAGE_WORDS} words or fewer: save the stretch the user liked best.`);
+    }
+    const all = await this.storage.listPassages(campaign.id, { includeRetired: true });
+    const flat = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+    const existing = all.find((p) => flat(p.bodyMd) === flat(text)) ?? null;
+    return ok({ total: all.filter((p) => !p.retired).length, existing });
   }
 
   async gmRead(input: { sessionId: string }): Promise<Result<GmNote[]>> {
@@ -2416,6 +2515,15 @@ export class RulesEngine {
             meta,
           ),
         );
+      }
+      case "chapter": {
+        const ch = state as unknown as Chapter;
+        if (!("recapStatus" in ch)) return refuse("invalid", "That version predates chapter recaps; there is nothing to restore.");
+        return ok(await this.storage.updateChapter(v.objectId, { title: ch.title, summaryMd: ch.summaryMd, recapMd: ch.recapMd, recapStatus: ch.recapStatus }, meta));
+      }
+      case "voice_passage": {
+        const p = state as unknown as VoicePassage;
+        return ok(await this.storage.updatePassage(v.objectId, { bodyMd: p.bodyMd, pinned: p.pinned, retired: p.retired }, meta));
       }
       default:
         return refuse("invalid", `Restoring a ${v.objectType} isn't supported.`);

@@ -16,6 +16,7 @@ import {
   PageStatus,
   KnowledgeTarget,
   ObjectType,
+  RecapStatus,
   Role,
   RulingOrigin,
   Severity,
@@ -222,6 +223,9 @@ export const chapters = pgTable("chapters", {
   title: text("title").notNull(),
   summaryMd: text("summary_md").notNull().default(""),
   closedAt: text("closed_at"),
+  /** The recap a new chat starts from (SPEC "Chapter recaps"); used word for word once the user approves it. */
+  recapMd: text("recap_md").notNull().default(""),
+  recapStatus: text("recap_status", { enum: values(RecapStatus) }).notNull().default("none"),
 });
 
 export const scenes = pgTable("scenes", {
@@ -262,6 +266,24 @@ export const voiceAnchors = pgTable("voice_anchors", {
   voiceRulings: json<string[]>("voice_rulings").notNull(),
   scenesSinceAudit: integer("scenes_since_audit").notNull().default(0),
 });
+
+/** Favorite passages (SPEC "Favorite passages"): style examples the user picked; two or three ride along each scene. */
+export const voicePassages = pgTable(
+  "voice_passages",
+  {
+    id: id(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaigns.id),
+    bodyMd: text("body_md").notNull(),
+    /** The scene it came from, when the GM saved it in play. */
+    sceneId: text("scene_id").references(() => scenes.id),
+    pinned: boolean("pinned").notNull().default(false),
+    retired: boolean("retired").notNull().default(false),
+    createdAt: text("created_at").notNull().default(now()),
+  },
+  (t) => [index("voice_passages_campaign").on(t.campaignId)],
+);
 
 export const pcSheets = pgTable("pc_sheets", {
   campaignId: text("campaign_id")

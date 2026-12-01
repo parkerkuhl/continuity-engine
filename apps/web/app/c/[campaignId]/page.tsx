@@ -4,6 +4,8 @@ import { editVoiceAnchor, setApprovalMode, setCampaignSpoilers } from "@/app/act
 import { ActionForm } from "@/components/action-form";
 import { PcSheetBody, cap, text } from "@/components/pc-sheet";
 import { chapterTag } from "@/components/update-card";
+import { FavoritePassages } from "@/components/favorite-passages";
+import { PASSAGE_WORDS } from "@continuity/core";
 import { app, campaignScope, scopeTitle, pageChanges, wikiView, reviewQueue, pageQueue, dashboard } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -84,6 +86,7 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
   const s = c.settings;
   const pc = (d.pcSheet?.data ?? null) as Record<string, unknown> | null;
   const va = d.voiceAnchor;
+  const passages = await (await app()).engine.storage.listPassages(c.id, { includeRetired: true });
   const pcName = pc && typeof pc.name === "string" ? pc.name : scope.pc?.name;
   const unlabeled = scope.pc
     ? (await wikiView(scope)).flatMap((g) => g.entities).filter((r) => r.entity.type === "character" && r.entity.id !== scope.pc!.id && !r.toPc).length
@@ -355,6 +358,7 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
             <button className="btn btn-sm w-fit">Save voice</button>
           </ActionForm>
         </details>
+        <FavoritePassages campaignId={c.id} path={path} passages={passages} maxWords={PASSAGE_WORDS} />
       </Card>
     </>
   );
