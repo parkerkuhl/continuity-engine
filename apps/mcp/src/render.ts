@@ -223,6 +223,15 @@ export function renderContext(c: SceneContext): string {
   return lines.join("\n");
 }
 
+/** refresh_voice: the Before you write block for the scene in progress, mid-scene. */
+export function renderRefresh(r: { scene: { chapter: number; number: number; loggedAt: string | null } | null; beforeYouWrite: BeforeYouWrite }): string {
+  const head = r.scene ? `# Mid-scene refresh (${sceneTag(r.scene.chapter, r.scene.number)}${r.scene.loggedAt ? ", the last logged scene" : ""})` : "# Mid-scene refresh (no scene yet)";
+  const closing = beforeYouWrite(r.beforeYouWrite);
+  const lines = [head, "Write the next reply against this, not against your last few replies.", ...(closing.open.length ? closing.open : ["", "No voice anchor or facts stored yet."])];
+  if (closing.secret.length) lines.push("", "---", GM_ONLY, ...closing.secret);
+  return lines.join("\n");
+}
+
 export const BEFORE_YOU_WRITE = "## Before you write (check your draft against this before posting)";
 
 /** The voice anchor's lines, shared by get_context, log_scene and open_campaign (SPEC "Re-anchoring"). */

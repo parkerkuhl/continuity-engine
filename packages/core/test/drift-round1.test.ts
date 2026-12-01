@@ -130,3 +130,38 @@ describe("log_scene and open_campaign carry the voice", () => {
     expect(opened.value.voice!.interiorLevel).toBe("deep");
   });
 });
+
+async function changes(g: Awaited<ReturnType<typeof game>>) {
+  const r = await g.engine.changelog(g.campaign.id);
+  if (!r.ok) throw new Error(r.refusal.message);
+  return r.value.length;
+}
+
+describe("refresh_voice mid-scene", () => {
+  it("returns the block for the open scene's cast without opening a scene or writing anything", async () => {
+    const g = await game();
+    await g.log("Hesse is hurt.", ["Marro", "Hesse"], { updates: [upd(["hesse"], "Hesse's arm is splinted.")] });
+    const ctx = await g.context(["Hesse", "Marro"], "Volantis");
+    const scenes = (await g.storage.listScenes(g.campaign.id)).length;
+    const versions = await changes(g);
+    const r = await g.engine.refreshVoice({ sessionId: g.sessionId });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.value.scene!.id).toBe(ctx.scene.id);
+    expect(r.value.beforeYouWrite).toEqual(ctx.beforeYouWrite);
+    expect((await g.storage.listScenes(g.campaign.id)).length).toBe(scenes);
+    expect(await changes(g)).toBe(versions);
+  });
+
+  it("falls back to the last logged scene, and to no scene at all", async () => {
+    const g = await game();
+    const empty = await g.engine.refreshVoice({ sessionId: g.sessionId });
+    if (!empty.ok) throw new Error(empty.refusal.message);
+    expect(empty.value.scene).toBeNull();
+    expect(empty.value.beforeYouWrite.voiceCards).toEqual([]);
+    await g.log("A talk.", ["Marro", "Hesse"]);
+    const r = await g.engine.refreshVoice({ sessionId: g.sessionId });
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.value.scene!.loggedAt).not.toBeNull();
+    expect(r.value.beforeYouWrite.voiceCards.map((v) => v.entity.name)).toEqual(["Hesse"]);
+  });
+});

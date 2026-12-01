@@ -815,6 +815,33 @@ export class RulesEngine {
     });
   }
 
+  /**
+   * The Before you write block for the scene in progress, without opening a new one (MCP `refresh_voice`, SPEC
+   * "Re-anchoring"): a scene runs several turns, so the GM re-reads it mid-scene. Uses the unlogged scene's cast and
+   * place, or the last logged scene's when none is open. Records no reads and writes nothing.
+   */
+  async refreshVoice(input: { sessionId: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const scene = (await this.storage.getLatestScene(campaign.id)) ?? null;
+    const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    const ids = scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
+    const entities: EntityContext[] = [];
+    for (const id of ids) {
+      const e = await this.storage.getEntity(id);
+      if (e && e.status !== "rejected") entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
+    }
+    return ok({
+      scene,
+      beforeYouWrite: {
+        voice: voiceReminder(await this.storage.getVoiceAnchor(campaign.id), campaign.settings),
+        voiceCards: voiceCards(entities, pcId, findVoiceSection),
+        facts: factsToHonor(entities),
+      },
+    });
+  }
+
   private async presentAgendas(campaign: Campaign, present: Entity[]): Promise<SceneContext["agendas"]> {
     const notes = (await this.storage.listGmNotes(campaign.id)).filter((n) => n.kind === "agenda");
     const out: SceneContext["agendas"] = [];

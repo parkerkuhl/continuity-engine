@@ -386,6 +386,23 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
   );
 
   server.registerTool(
+    "refresh_voice",
+    {
+      title: "Refresh voice",
+      description: "Call every third reply inside a scene that runs long. Returns the Before you write block for the scene in progress (voice sample, voice cards of those present, facts to honor, phrases to avoid) without starting a new scene or changing anything.",
+      inputSchema: { campaign_id: campaignId },
+    },
+    (a) =>
+      guard(async () => {
+        const s = await session(a.campaign_id);
+        if (!s.ok) return refused(s.refusal);
+        const r = await engine.refreshVoice({ sessionId: s.value });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderRefresh(r.value), { scene_id: r.value.scene?.id ?? null });
+      })(),
+  );
+
+  server.registerTool(
     "read_entity",
     {
       title: "Read entity",

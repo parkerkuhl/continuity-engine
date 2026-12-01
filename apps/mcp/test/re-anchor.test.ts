@@ -2,7 +2,7 @@
 // log_scene and open_campaign (SPEC "Re-anchoring").
 import { describe, expect, it } from "vitest";
 import { RulesEngine, SqliteStorage } from "@continuity/core";
-import { BEFORE_YOU_WRITE, GM_ONLY, renderContext, renderLogged, renderOpened } from "../src/render";
+import { BEFORE_YOU_WRITE, GM_ONLY, renderContext, renderLogged, renderOpened, renderRefresh } from "../src/render";
 
 async function setup() {
   const storage = SqliteStorage.open(":memory:");
@@ -76,5 +76,28 @@ describe("voice on log_scene and open_campaign", () => {
     expect(voice).toBeGreaterThan(text.indexOf("Scene 1: The first scene."));
     expect(text.slice(voice)).toContain("Clipped.");
     expect(text.slice(voice)).toContain("Avoid these phrases: triplets; a testament to");
+  });
+});
+
+describe("refresh_voice", () => {
+  it("renders the block for the scene in progress, secret facts in GM ONLY", async () => {
+    const { engine, sessionId } = await setup();
+    await engine.logScene({
+      sessionId,
+      summary: "Off-screen.",
+      present: ["Ana", "Bo"],
+      updates: [{ entities: ["ana"], tags: ["ch-01"], type: "new-fact", severity: "major", body: "Ana sold the gate code.", knows: ["Ana"] }],
+    });
+    await engine.getContext({ sessionId, present: ["Marro", "Ana"] });
+    const r = await engine.refreshVoice({ sessionId });
+    if (!r.ok) throw new Error(r.refusal.message);
+    const text = renderRefresh(r.value);
+    expect(text.startsWith("# Mid-scene refresh (ch-01-s2)")).toBe(true);
+    const [open, secret] = text.split(GM_ONLY);
+    expect(open).toContain(BEFORE_YOU_WRITE);
+    expect(open).toContain("- **Ana:** Says 'aye'. Never swears.");
+    expect(open).not.toContain("Talks in prices.");
+    expect(open).not.toContain("gate code");
+    expect(secret).toContain("Ana sold the gate code.");
   });
 });
