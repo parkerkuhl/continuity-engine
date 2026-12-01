@@ -114,7 +114,7 @@ In a long game the voice drifts toward generic prose, mostly because each turn s
 
 **Before every scene:** read the Before you write block at the end of `get_context` and write the scene against that sample, the voice cards of those present and the phrases to avoid. Before posting each reply, check the draft against it once more. Inside a long scene, call `refresh_voice` before every third reply to get the block back fresh. The avoid list includes built-in stock phrases unless the campaign's `tells` setting is off.
 
-**The audit:** after every 3 to 5 scenes, and always at a chapter opening, run a silent audit. `log_scene` says when one is due, and so does `close_chapter`. Land it on a natural break (the end of a scene, a breather), never in the middle of action.
+**The audit:** after every 3 to 5 scenes, and always at a chapter opening, run a silent audit. `log_scene` says when one is due, and so does `close_chapter`. When you pass each scene's narration to `log_scene` as `prose`, it also returns a prose check (stock phrases, avoid-list hits, wording copied from the sample or a favorite), and the audit nudge gives the numbers over the last few scenes. Treat those counts as the evidence for the audit, not your impression. Land it on a natural break (the end of a scene, a breather), never in the middle of action.
 
 1. Reload the skill or profile and re-read the anchor.
 2. Compare the last few turns against the approved sample and the profile, not against the user's recent turns. Ask whether the rhythm, diction and narrative distance still match, whether any pattern from the avoid list has crept back, and whether the interior voice still matches the chosen level and stays within its limits.

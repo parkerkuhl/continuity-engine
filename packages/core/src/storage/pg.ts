@@ -5,6 +5,7 @@ import { openPgDb, type PgDb } from "../db-pg";
 import {
   GmNoteKind,
   RecapStatus,
+  VoiceStats,
   ApprovalMode,
   CampaignSettings,
   ConflictRef,
@@ -470,6 +471,7 @@ export class PgStorage implements Storage {
         startedAt: this.stamp(),
         loggedAt: null,
         storyTime: null,
+        voiceStats: null,
       };
       await tx.insert(s.scenes).values(scene);
       return { result: scene, objectId: scene.id, before: null, after: scene };
@@ -480,6 +482,7 @@ export class PgStorage implements Storage {
     return this.write("scene", meta, async (tx) => {
       const before = await tx.select().from(s.scenes).where(eq(s.scenes.id, id)).limit(1).then(first);
       if (!before) throw new StorageError("not_found", `scene ${id} not found`);
+      if (patch.voiceStats) check(VoiceStats, patch.voiceStats, "voice stats");
       const after: Scene = { ...before, ...patch };
       await tx.update(s.scenes).set(patch).where(eq(s.scenes.id, id));
       return { result: after, objectId: id, before, after };

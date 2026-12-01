@@ -2,7 +2,7 @@
  * Compact Markdown for Claude. Secret material (secret sections, GM notes) always goes in one final
  * `GM ONLY` block so it is easy not to read out (SPEC "Spoiler model").
  */
-import { FACT_FIELDS, findVoiceSection } from "@continuity/core";
+import { FACT_FIELDS, findVoiceSection, hasHits, hitList } from "@continuity/core";
 import type {
   TimelineEntry,
   CampaignOpened,
@@ -28,6 +28,8 @@ import type {
   VoiceReminder,
   BeforeYouWrite,
   PassageExample,
+  ScenePace,
+  VoiceStats,
   VoicePassage,
 } from "@continuity/core";
 
@@ -253,6 +255,24 @@ function voiceLines(v: VoiceReminder): string[] {
   return out;
 }
 
+/** What the prose check found in one scene, one line per kind (SPEC "Prose check"). */
+function proseLines(v: VoiceStats): string[] {
+  const out: string[] = [];
+  const tells = hitList(v.tells);
+  const avoid = hitList(v.avoid);
+  if (avoid.length) out.push(`- Your avoid list: ${avoid.join(", ")}`);
+  if (tells.length) out.push(`- Stock phrases: ${tells.join(", ")}`);
+  if (v.copied.length) out.push(`- Copied from the sample or a favorite: ${v.copied.map((c) => `"${c}"`).join(", ")}`);
+  if (v.repeatedOpenings) out.push(`- ${v.repeatedOpenings} paragraph${v.repeatedOpenings === 1 ? "" : "s"} opened with the same word as the one before`);
+  return out;
+}
+
+/** The last scene's hits, inside the next Before you write block's voice part. */
+function lastProseLines(p: ScenePace | null): string[] {
+  if (!p || !hasHits(p.stats)) return [];
+  return [`Last scene (${sceneTag(p.scene.chapter, p.scene.number)}) overused these; vary them this time:`, ...proseLines(p.stats)];
+}
+
 /** Favorite passages, quoted: the manner to match, never phrases to reuse (SPEC "Favorite passages"). */
 function passageLines(ps: PassageExample[]): string[] {
   if (!ps.length) return [];
@@ -271,7 +291,7 @@ function beforeYouWrite(b: BeforeYouWrite): { open: string[]; secret: string[] }
   const open: string[] = [];
   const openFacts = b.facts.filter((f) => !f.secret);
   const secretFacts = b.facts.filter((f) => f.secret);
-  if (b.voice) open.push("### Voice", ...voiceLines(b.voice), ...passageLines(b.passages));
+  if (b.voice) open.push("### Voice", ...voiceLines(b.voice), ...passageLines(b.passages), ...lastProseLines(b.lastProse));
   if (b.voiceCards.length) open.push("### Voices in this scene (every line they speak follows their card)", ...b.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
   if (openFacts.length) open.push("### Facts to honor", ...openFacts.map((f) => `- ${f.text}`));
   const secret = secretFacts.length ? ["### Facts to honor that the PC doesn't know", ...secretFacts.map((f) => `- ${f.text}`)] : [];
@@ -344,7 +364,22 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
   const secretChecks = r.checks.filter((x) => x.secret);
   if (openChecks.length) lines.push("", "Continuity checks (fix these in this turn):", ...openChecks.map((x) => `- ${x.text}`));
   if (secretChecks.length) lines.push("", "---", GM_ONLY, "Continuity checks on secret facts:", ...secretChecks.map((x) => `- ${x.text}`));
-  if (r.voiceAuditDue) lines.push("", "Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, check each recurring NPC's lines against their voice card, and correct any drift silently.");
+  if (r.voiceStats) {
+    const v = r.voiceStats;
+    const found = proseLines(v);
+    lines.push(
+      "",
+      `## Prose check (${v.words} words, ${v.tellsPer1k} stock or avoid-list phrases per 1,000 words${v.dashesPer1k ? `, ${v.dashesPer1k} dashes per 1,000` : ""})`,
+      ...(found.length ? [...found, "Vary these from the next reply on; the next Before you write block lists them again."] : ["Clean: nothing from the avoid list or the stock phrases, and nothing copied."]),
+    );
+  }
+  if (r.voiceAuditDue) {
+    const d = r.drift;
+    lines.push(
+      "",
+      `Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, check each recurring NPC's lines against their voice card, and correct any drift silently.${d ? ` Prose check over the last ${d.scenes} checked scene${d.scenes === 1 ? "" : "s"} (${d.words} words): ${d.tellsPer1k} stock or avoid-list phrases per 1,000 words, ${d.copied} copied run${d.copied === 1 ? "" : "s"}.` : ""}`,
+    );
+  }
   if (opts.reanchor && r.voice) lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...voiceLines(r.voice));
   return lines.join("\n");
 }

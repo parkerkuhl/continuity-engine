@@ -17,6 +17,7 @@ import {
   KnowledgeTarget,
   ObjectType,
   RecapStatus,
+  type VoiceStats,
   Role,
   RulingOrigin,
   Severity,
@@ -242,6 +243,8 @@ export const scenes = pgTable("scenes", {
   loggedAt: text("logged_at"),
   /** When the scene happens in the story (free text, "3rd day after the siege"); the latest one is the campaign's "now". */
   storyTime: text("story_time"),
+  /** Drift reduction round 3: counts from the prose check of the scene's narration (never the prose itself). */
+  voiceStats: json<VoiceStats>("voice_stats"),
 });
 
 export const gmNotes = pgTable("gm_notes", {

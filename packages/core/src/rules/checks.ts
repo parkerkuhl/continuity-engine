@@ -171,6 +171,31 @@ export function sharedPhrase(shown: string, secret: string, n = LEAK_WORDS): str
   return null;
 }
 
+/**
+ * Every run of `n` words that `shown` shares with any of `sources` (each with two or more words that aren't
+ * stopwords), in the order they appear in `shown`; a match skips ahead so overlapping runs count once.
+ */
+export function sharedPhrases(shown: string, sources: string[], n: number): string[] {
+  const runs = new Set<string>();
+  for (const src of sources) {
+    const s = words(src);
+    for (let i = 0; i + n <= s.length; i++) {
+      const run = s.slice(i, i + n);
+      if (run.filter((w) => !STOP.has(w)).length >= 2) runs.add(run.join(" "));
+    }
+  }
+  const a = words(shown);
+  const out: string[] = [];
+  for (let i = 0; i + n <= a.length; i++) {
+    const run = a.slice(i, i + n).join(" ");
+    if (runs.has(run)) {
+      out.push(run);
+      i += n - 1;
+    }
+  }
+  return out;
+}
+
 /** A quick fact's value (two or more words that aren't all stopwords) said word for word in `shown`. */
 export function containsPhrase(shown: string, value: string): string | null {
   const v = words(value);

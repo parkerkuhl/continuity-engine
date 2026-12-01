@@ -5,6 +5,7 @@ import { openDb, type Db } from "../db";
 import {
   GmNoteKind,
   RecapStatus,
+  VoiceStats,
   ApprovalMode,
   CampaignSettings,
   ConflictRef,
@@ -451,6 +452,7 @@ export class SqliteStorage implements Storage {
         startedAt: this.stamp(),
         loggedAt: null,
         storyTime: null,
+        voiceStats: null,
       };
       tx.insert(s.scenes).values(scene).run();
       return { result: scene, objectId: scene.id, before: null, after: scene };
@@ -461,6 +463,7 @@ export class SqliteStorage implements Storage {
     return this.write("scene", meta, (tx) => {
       const before = tx.select().from(s.scenes).where(eq(s.scenes.id, id)).get();
       if (!before) throw new StorageError("not_found", `scene ${id} not found`);
+      if (patch.voiceStats) check(VoiceStats, patch.voiceStats, "voice stats");
       const after: Scene = { ...before, ...patch };
       tx.update(s.scenes).set(patch).where(eq(s.scenes.id, id)).run();
       return { result: after, objectId: id, before, after };

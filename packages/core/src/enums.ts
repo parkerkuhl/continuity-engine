@@ -90,6 +90,25 @@ export type CampaignSettings = z.infer<typeof CampaignSettings>;
 
 export const ClockData = z.object({ step: z.number().int(), steps: z.number().int(), advances_on: z.string() });
 
+/**
+ * Drift reduction round 3 (SPEC "Prose check"): what the server counted in one scene's narration. Only counts and
+ * short matched phrases are stored, never the prose.
+ */
+export const VoiceStats = z.object({
+  words: z.number().int().min(0),
+  /** Built-in tell phrases found, phrase -> count. */
+  tells: z.record(z.string(), z.number().int().min(1)),
+  /** The campaign's own avoid-list phrases found, phrase -> count. */
+  avoid: z.record(z.string(), z.number().int().min(1)),
+  /** Word runs copied from the voice sample or a favorite passage. */
+  copied: z.array(z.string()),
+  repeatedOpenings: z.number().int().min(0),
+  dashesPer1k: z.number().min(0),
+  /** Tell and avoid-list hits per 1,000 words. */
+  tellsPer1k: z.number().min(0),
+});
+export type VoiceStats = z.infer<typeof VoiceStats>;
+
 export const PcSheetData = z
   .object({
     name: z.string(),
