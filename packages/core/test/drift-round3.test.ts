@@ -57,7 +57,7 @@ describe("log_scene prose", () => {
     expect(r.voiceStats!.tells).toMatchObject({ "a testament to": 1, "something shifted": 1 });
     const stored = (await g.storage.listScenes(g.campaign.id))[0]!;
     expect(stored.voiceStats).toEqual(r.voiceStats);
-    expect(JSON.stringify(g.storage.dump())).not.toContain("Something shifted in him");
+    expect(JSON.stringify(await g.storage.dump())).not.toContain("Something shifted in him");
   });
 
   it("stores nothing without prose, and skips the built-in tells when the tells setting is off", async () => {
