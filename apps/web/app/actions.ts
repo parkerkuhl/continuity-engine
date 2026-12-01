@@ -381,6 +381,32 @@ export async function editVoiceAnchor(_: ActionState, f: FormData): Promise<Acti
   return done(f, "Voice saved. The GM checks every scene against it from the next one.");
 }
 
+// ---------------- recaps and favorite passages (drift reduction round 2) ----------------
+
+/** Approve a chapter recap as the GM wrote it, or save the user's own text (which counts as approved). */
+export async function saveRecap(_: ActionState, f: FormData): Promise<ActionState> {
+  const recap = str(f, "recap");
+  const r = await (await app()).engine.userEditRecap({ chapterId: req(f, "chapterId"), approve: true, ...(recap !== undefined && { recap }) });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, recap !== undefined ? "Recap saved and approved. The next chat starts from it." : "Recap approved. The next chat starts from it.");
+}
+
+export async function addPassage(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userAddPassage({ campaignId: req(f, "campaignId"), passage: req(f, "passage") });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, "Favorite saved. It joins the rotation from the next scene.");
+}
+
+/** Pin, unpin, retire or bring back a favorite passage: the button sends one of pinned=1|0 or retired=1|0. */
+export async function updatePassage(_: ActionState, f: FormData): Promise<ActionState> {
+  const flag = (k: string) => (str(f, k) === undefined ? undefined : str(f, k) === "1");
+  const pinned = flag("pinned");
+  const retired = flag("retired");
+  const r = await (await app()).engine.userUpdatePassage({ passageId: req(f, "passageId"), ...(pinned !== undefined && { pinned }), ...(retired !== undefined && { retired }) });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, retired === true ? "Retired. It no longer comes back in scenes." : retired === false ? "Back in the rotation." : pinned ? "Pinned. It comes back in every scene." : "Unpinned. It rotates with the others.");
+}
+
 export async function setApprovalMode(_: ActionState, f: FormData): Promise<ActionState> {
   const mode = req(f, "mode") as "review" | "batch" | "autopilot" | "mixed";
   const minor = str(f, "minor") as "review" | "batch" | "autopilot" | undefined;

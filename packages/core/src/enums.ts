@@ -43,7 +43,10 @@ export const ObjectType = z.enum([
   "voice_anchor",
   "pc_sheet",
   "timeline_entry",
+  "voice_passage",
 ]);
+/** A chapter's recap (SPEC "Chapter recaps"): none, written by the GM and waiting, or approved (or written) by the user. */
+export const RecapStatus = z.enum(["none", "proposed", "approved"]);
 
 export type Role = z.infer<typeof Role>;
 export type Depth = z.infer<typeof Depth>;
@@ -54,6 +57,7 @@ export type Visibility = z.infer<typeof Visibility>;
 export type Author = z.infer<typeof Author>;
 export type EditKind = z.infer<typeof EditKind>;
 export type ObjectType = z.infer<typeof ObjectType>;
+export type RecapStatus = z.infer<typeof RecapStatus>;
 
 /** Lowercase kebab-case: the only allowed shape for slugs, keys and tags. */
 export const Kebab = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "must be lowercase kebab-case");

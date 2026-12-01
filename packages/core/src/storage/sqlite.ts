@@ -4,6 +4,7 @@ import { z } from "zod";
 import { openDb, type Db } from "../db";
 import {
   GmNoteKind,
+  RecapStatus,
   ApprovalMode,
   CampaignSettings,
   ConflictRef,
@@ -33,6 +34,9 @@ import {
   type Campaign,
   type CampaignPatch,
   type Chapter,
+  type ChapterPatch,
+  type VoicePassage,
+  type VoicePassagePatch,
   type GmNote,
   type PcSheet,
   type Thread,
@@ -88,6 +92,13 @@ function check<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new StorageError("invalid", `${what}: ${r.error.issues.map((i) => i.message).join("; ")}`);
   return r.data;
+}
+
+/** A favorite passage: trimmed, not empty. Its length cap is a rule (RulesEngine), not a storage check. */
+function passageBody(body: string): string {
+  const b = body.replace(/\r\n/g, "\n").trim();
+  if (!b) throw new StorageError("invalid", "a passage needs some text");
+  return b;
 }
 
 function checkKey(key: string): string {
@@ -606,10 +617,16 @@ export class SqliteStorage implements Storage {
   }
 
   async createChapter(
-    input: { campaignId: string; number: number; title: string; summaryMd: string; closedAt?: string | null },
+    input: { campaignId: string; number: number; title: string; summaryMd: string; closedAt?: string | null; recapMd?: string; recapStatus?: RecapStatus },
     meta: WriteMeta,
   ): Promise<Chapter> {
-    const chapter: Chapter = { id: randomUUID(), ...input, closedAt: input.closedAt ?? null };
+    const chapter: Chapter = {
+      id: randomUUID(),
+      ...input,
+      closedAt: input.closedAt ?? null,
+      recapMd: (input.recapMd ?? "").trim(),
+      recapStatus: check(RecapStatus, input.recapStatus ?? (input.recapMd?.trim() ? "proposed" : "none"), "recap status"),
+    };
     return this.write("chapter", meta, (tx) => {
       this.requireCampaign(tx, input.campaignId);
       tx.insert(s.chapters).values(chapter).run();
@@ -617,8 +634,55 @@ export class SqliteStorage implements Storage {
     });
   }
 
+  async getChapter(id: string): Promise<Chapter | null> {
+    return this.db.select().from(s.chapters).where(eq(s.chapters.id, id)).get() ?? null;
+  }
+
+  async updateChapter(id: string, patch: ChapterPatch, meta: WriteMeta): Promise<Chapter> {
+    return this.write("chapter", meta, (tx) => {
+      const before = tx.select().from(s.chapters).where(eq(s.chapters.id, id)).get();
+      if (!before) throw new StorageError("not_found", `chapter ${id} not found`);
+      if (patch.recapStatus) check(RecapStatus, patch.recapStatus, "recap status");
+      const after: Chapter = { ...before, ...patch };
+      tx.update(s.chapters).set(patch).where(eq(s.chapters.id, id)).run();
+      return { result: after, objectId: id, before, after };
+    });
+  }
+
   async listChapters(campaignId: string): Promise<Chapter[]> {
     return this.db.select().from(s.chapters).where(eq(s.chapters.campaignId, campaignId)).orderBy(asc(s.chapters.number)).all();
+  }
+
+  // ---- favorite passages ----
+
+  async createPassage(input: { campaignId: string; bodyMd: string; sceneId?: string | null; pinned?: boolean; createdAt?: string }, meta: WriteMeta): Promise<VoicePassage> {
+    const p: VoicePassage = { id: randomUUID(), campaignId: input.campaignId, bodyMd: passageBody(input.bodyMd), sceneId: input.sceneId ?? null, pinned: input.pinned ?? false, retired: false, createdAt: input.createdAt ?? this.stamp() };
+    return this.write("voice_passage", meta, (tx) => {
+      this.requireCampaign(tx, p.campaignId);
+      tx.insert(s.voicePassages).values(p).run();
+      return { result: p, objectId: p.id, before: null, after: p };
+    });
+  }
+
+  async getPassage(id: string): Promise<VoicePassage | null> {
+    return this.db.select().from(s.voicePassages).where(eq(s.voicePassages.id, id)).get() ?? null;
+  }
+
+  async updatePassage(id: string, patch: VoicePassagePatch, meta: WriteMeta): Promise<VoicePassage> {
+    const clean = { ...patch, ...(patch.bodyMd !== undefined && { bodyMd: passageBody(patch.bodyMd) }) };
+    return this.write("voice_passage", meta, (tx) => {
+      const before = tx.select().from(s.voicePassages).where(eq(s.voicePassages.id, id)).get();
+      if (!before) throw new StorageError("not_found", `passage ${id} not found`);
+      const after: VoicePassage = { ...before, ...clean };
+      tx.update(s.voicePassages).set(clean).where(eq(s.voicePassages.id, id)).run();
+      return { result: after, objectId: id, before, after };
+    });
+  }
+
+  async listPassages(campaignId: string, opts: { includeRetired?: boolean } = {}): Promise<VoicePassage[]> {
+    const conds: SQL[] = [eq(s.voicePassages.campaignId, campaignId)];
+    if (!opts.includeRetired) conds.push(eq(s.voicePassages.retired, false));
+    return this.db.select().from(s.voicePassages).where(and(...conds)).orderBy(asc(s.voicePassages.createdAt), asc(s.voicePassages.id)).all();
   }
 
   async createGmNote(input: Omit<GmNote, "id">, meta: WriteMeta): Promise<GmNote> {

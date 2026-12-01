@@ -182,6 +182,18 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     listThreads: async (campaignId, state) => ((await campaign(campaignId)) ? inner.listThreads(campaignId, state) : []),
     createChapter: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createChapter(input, meta) : denied(`campaign ${input.campaignId}`)),
     listChapters: async (campaignId) => ((await campaign(campaignId)) ? inner.listChapters(campaignId) : []),
+    getChapter: async (id) => {
+      const ch = await inner.getChapter(id);
+      return ch && (await campaign(ch.campaignId)) ? ch : null;
+    },
+    updateChapter: async (id, patch, meta) => ((await scoped.getChapter(id)) ? inner.updateChapter(id, patch, meta) : denied(`chapter ${id}`)),
+    createPassage: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createPassage(input, meta) : denied(`campaign ${input.campaignId}`)),
+    getPassage: async (id) => {
+      const p = await inner.getPassage(id);
+      return p && (await campaign(p.campaignId)) ? p : null;
+    },
+    updatePassage: async (id, patch, meta) => ((await scoped.getPassage(id)) ? inner.updatePassage(id, patch, meta) : denied(`passage ${id}`)),
+    listPassages: async (campaignId, opts) => ((await campaign(campaignId)) ? inner.listPassages(campaignId, opts) : []),
     createGmNote: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createGmNote(input, meta) : denied(`campaign ${input.campaignId}`)),
     updateGmNote: async (id, patch, meta) => inner.updateGmNote(id, patch, meta), // note ids come only from listGmNotes, which is scoped
     listGmNotes: async (campaignId) => ((await campaign(campaignId)) ? inner.listGmNotes(campaignId) : []),

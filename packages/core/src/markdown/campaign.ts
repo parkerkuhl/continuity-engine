@@ -11,7 +11,8 @@
  *                        a world page's file has `overlay: true` and only the campaign's sections;
  *                        a campaign-only page is a full entity page
  *   threads.md         one `##` per thread
- *   chapters/ch-01.md  the chapter summary (once closed) and one `## Scene N` per scene
+ *   chapters/ch-01.md  the chapter summary (once closed), its recap, and one `## Scene N` per scene
+ *   voice-passages.md  one `##` per favorite passage, oldest first
  *   log/0001.md ...    one file per update, in the SPEC's update entry format
  *   gm/<kind>/<key>.md one file per GM note (spoiler-gated in the app)
  * ```
@@ -33,6 +34,7 @@ import {
   GmNoteKind,
   type EntityType,
   Kebab,
+  RecapStatus,
   RulingOrigin,
   Severity,
   SeverityPolicy,
@@ -101,6 +103,8 @@ const ChapterFrontMatter = z.object({
   title: z.string().optional(),
   closed_at: z.string().nullable().optional(),
 });
+const RecapAttrs = z.object({ status: RecapStatus.default("proposed") });
+const PassageAttrs = z.object({ pinned: z.boolean().default(false), retired: z.boolean().default(false), scene: z.string().optional() });
 const SceneAttrs = z.object({ place: Kebab.optional(), present: z.array(Kebab).default([]), logged_at: z.string().optional(), story_time: z.string().optional() });
 
 const LogFrontMatter = z.object({
@@ -226,12 +230,26 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
     const row = chapters.find((c) => c.number === n);
     const parts: string[] = [];
     if (row) parts.push(`## Summary\n${escapeBody(row.summaryMd)}`.trimEnd());
+    if (row?.recapMd.trim()) parts.push(`${heading("Recap", { status: row.recapStatus })}\n${escapeBody(row.recapMd)}`.trimEnd());
     for (const s of scenes.filter((x) => x.chapter === n).sort((a, b) => a.number - b.number)) {
       const attrs = { place: s.placeEntityId ? slugOf.get(s.placeEntityId) : undefined, present: slugs(s.presentEntityIds), logged_at: s.loggedAt, ...(s.storyTime && { story_time: s.storyTime }) };
       parts.push(`${heading(`Scene ${s.number}`, attrs)}\n${escapeBody(s.summaryMd)}`.trimEnd());
     }
     const fm = renderFrontMatter({ chapter: n, ...(row ? { title: row.title, closed_at: row.closedAt } : {}) });
     put(`chapters/ch-${pad(n, 2)}.md`, `${fm}${parts.join("\n\n")}${parts.length ? "\n" : ""}`);
+  }
+
+  const passages = await storage.listPassages(campaignId, { includeRetired: true });
+  if (passages.length) {
+    put(
+      "voice-passages.md",
+      passages
+        .map((p, i) => {
+          const scene = p.sceneId ? labelOf.get(p.sceneId) : undefined;
+          return `${heading(`Passage ${i + 1}`, { pinned: p.pinned, retired: p.retired, ...(scene && { scene }) })}\n${escapeBody(p.bodyMd)}`.trimEnd();
+        })
+        .join("\n\n") + "\n",
+    );
   }
 
   const updates = await storage.listUpdates(campaignId);
@@ -324,7 +342,8 @@ interface CampaignPlan {
   rulings: { text: string; origin: z.infer<typeof RulingOrigin> }[];
   pc: Record<string, unknown> | null;
   threads: { title: string; body: string; attrs: z.infer<typeof ThreadAttrs> }[];
-  chapters: { fm: z.infer<typeof ChapterFrontMatter>; summary: string | null; scenes: { label: string; summary: string; attrs: z.infer<typeof SceneAttrs> }[] }[];
+  passages: { body: string; attrs: z.infer<typeof PassageAttrs> }[];
+  chapters: { fm: z.infer<typeof ChapterFrontMatter>; summary: string | null; recap: { body: string; attrs: z.infer<typeof RecapAttrs> } | null; scenes: { label: string; summary: string; attrs: z.infer<typeof SceneAttrs> }[] }[];
   log: { path: string; fm: z.infer<typeof LogFrontMatter>; body: string }[];
   gm: { fm: z.infer<typeof GmFrontMatter>; body: string }[];
   timeline: TimelinePlan;
@@ -336,7 +355,7 @@ function planCampaign(files: Files): CampaignPlan {
   if (found.length !== 1) throw new Error(`expected exactly one campaigns/<slug>/${CAMPAIGN_FILE}, found ${found.length}`);
   const root = found[0]!.slice(0, -CAMPAIGN_FILE.length);
   const own = [...files].filter(([p]) => p.startsWith(root) && p.endsWith(".md")).sort(([a], [b]) => a.localeCompare(b));
-  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], log: [], gm: [], timeline: EMPTY_TIMELINE };
+  const plan: CampaignPlan = { root, campaign: null!, pages: [], overlays: [], voice: null, rulings: [], pc: null, threads: [], chapters: [], passages: [], log: [], gm: [], timeline: EMPTY_TIMELINE };
 
   for (const [path, md] of own) {
     const rel = path.slice(root.length);
@@ -379,15 +398,23 @@ function planCampaign(files: Files): CampaignPlan {
       const { data, body } = splitFrontMatter(md, path);
       const fm = check(ChapterFrontMatter, data, path);
       let summary: string | null = null;
+      let recap: CampaignPlan["chapters"][number]["recap"] = null;
       const scenes: CampaignPlan["chapters"][number]["scenes"] = [];
       for (const s of sections(body, path)) {
         const m = /^Scene (\d+)$/.exec(s.title);
         if (s.title === "Summary") summary = s.body;
+        else if (s.title === "Recap") recap = { body: s.body, attrs: check(RecapAttrs, s.attrs, path, '"Recap"') };
         else if (m) scenes.push({ label: sceneLabel(fm.chapter, Number(m[1])), summary: s.body, attrs: check(SceneAttrs, s.attrs, path, `"${s.title}"`) });
-        else throw new PageFormatError(path, `unknown section "${s.title}" (expected Summary or Scene N)`);
+        else throw new PageFormatError(path, `unknown section "${s.title}" (expected Summary, Recap or Scene N)`);
       }
       if (summary !== null && fm.title === undefined) throw new PageFormatError(path, "a chapter summary needs a title in the front matter");
-      plan.chapters.push({ fm, summary, scenes });
+      if (recap && summary === null) throw new PageFormatError(path, "a recap belongs to a closed chapter: add its ## Summary");
+      plan.chapters.push({ fm, summary, recap, scenes });
+    } else if (rel === "voice-passages.md") {
+      for (const s of sections(splitOptionalFrontMatter(md, path).body, path)) {
+        if (!s.body.trim()) throw new PageFormatError(path, `"${s.title}" is empty`);
+        plan.passages.push({ body: s.body, attrs: check(PassageAttrs, s.attrs, path, `"${s.title}"`) });
+      }
     } else if (/^log\/[^/]+\.md$/.test(rel)) {
       const { data, body } = splitFrontMatter(md, path);
       plan.log.push({ path, fm: check(LogFrontMatter, data, path), body: body.replace(/\s+$/, "") });
@@ -463,6 +490,9 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
   for (const { path, fm } of plan.log) {
     if (seqs.has(fm.seq)) throw new PageFormatError(path, `seq ${fm.seq} appears twice`);
     seqs.add(fm.seq);
+  }
+  for (const p of plan.passages) {
+    if (p.attrs.scene && !labels.has(p.attrs.scene)) throw new PageFormatError(`${root}voice-passages.md`, `scene ${p.attrs.scene} is not in chapters/`);
   }
   for (const { path, fm } of plan.log) {
     needAll(fm.entities, path, "entity");
@@ -585,7 +615,10 @@ export async function importCampaign(
   const sceneIds = new Map<string, string>();
   for (const c of [...plan.chapters].sort((a, b) => a.fm.chapter - b.fm.chapter)) {
     if (c.fm.title !== undefined) {
-      await storage.createChapter({ campaignId: cid, number: c.fm.chapter, title: c.fm.title, summaryMd: c.summary ?? "", closedAt: c.fm.closed_at ?? null }, meta);
+      await storage.createChapter(
+        { campaignId: cid, number: c.fm.chapter, title: c.fm.title, summaryMd: c.summary ?? "", closedAt: c.fm.closed_at ?? null, ...(c.recap && { recapMd: c.recap.body, recapStatus: c.recap.attrs.status }) },
+        meta,
+      );
     }
     for (const s of c.scenes) {
       const scene = await storage.createScene(
@@ -597,6 +630,11 @@ export async function importCampaign(
       }
       sceneIds.set(s.label, scene.id);
     }
+  }
+
+  for (const p of plan.passages) {
+    const passage = await storage.createPassage({ campaignId: cid, bodyMd: p.body, sceneId: p.attrs.scene ? (sceneIds.get(p.attrs.scene) ?? null) : null, pinned: p.attrs.pinned }, meta);
+    if (p.attrs.retired) await storage.updatePassage(passage.id, { retired: true }, meta);
   }
 
   for (const t of plan.threads) {

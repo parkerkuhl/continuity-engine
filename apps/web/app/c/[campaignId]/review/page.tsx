@@ -40,6 +40,8 @@ export default async function Review({ params, searchParams }: { params: Promise
   const showPages = f === "all" || f === "pages";
   const showChanges = f === "all" || f === "changes";
   const [modeName, modeNote] = MODE[c.approvalMode] ?? ["", ""];
+  // Drift reduction round 2: a chapter recap waiting for approval (optional) is approved on Story so far.
+  const waitingRecaps = (await (await app()).engine.storage.listChapters(c.id)).filter((ch) => ch.recapMd.trim() && ch.recapStatus === "proposed");
   const n = items.length + changes.length;
   // UX review #22/#23: updates grouped under the scene they came from, newest scene first.
   const groups = new Map<string, { scene: (typeof items)[number]["scene"]; rows: typeof items }>();
@@ -87,6 +89,16 @@ export default async function Review({ params, searchParams }: { params: Promise
           );
         })}
       </div>
+
+      {waitingRecaps.length > 0 && (
+        <p role="note" className="rounded-lg border border-warn-line bg-warn-tint px-4 py-3 text-[14px]">
+          {waitingRecaps.length === 1 ? `The recap of chapter ${waitingRecaps[0]!.number} is` : `${waitingRecaps.length} chapter recaps are`} waiting for you. The next chat starts from it either
+          way; approving or editing it makes it word for word.{" "}
+          <Link href={`${base}/story#ch-${waitingRecaps[0]!.number}`} className="link">
+            Review on Story so far
+          </Link>
+        </p>
+      )}
 
       {conflicts.filter(keep).map((v) => (
         <section key={v.update.id} aria-label={`Conflict #${v.update.seq}`} className="flex flex-col gap-3.5 rounded-xl border-2 border-danger-line bg-surface px-6 py-5">

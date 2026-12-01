@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Markdown } from "@/components/markdown";
 import { PrintButton } from "@/components/print-button";
+import { RecapCard } from "@/components/recap-card";
 import { app, campaignScope, pageLinks, scopeTitle } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,9 @@ export default async function StoryPage({ params }: { params: Promise<{ campaign
   const links = await pageLinks(scope);
   const chapters = t.chapters.filter((ch) => ch.summary.trim() || ch.scenes.some((s) => s.logged && s.summary.trim()));
   const c = scope.campaign!;
+  // Drift reduction round 2: each closed chapter's recap, to approve or edit (SPEC "Chapter recaps").
+  const recaps = new Map((await (await app()).engine.storage.listChapters(c.id)).filter((ch) => ch.recapMd.trim()).map((ch) => [ch.number, ch]));
+  const path = `/c/${campaignId}/story`;
   return (
     <article className="flex max-w-[760px] flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -42,6 +46,7 @@ export default async function StoryPage({ params }: { params: Promise<{ campaign
               {ch.title && <span className="font-normal"> · {ch.title}</span>}
             </h2>
             {ch.summary.trim() && <Markdown links={links}>{ch.summary}</Markdown>}
+            {recaps.has(ch.number) && <RecapCard chapter={recaps.get(ch.number)!} path={path} links={links} />}
             {ch.scenes
               .filter((s) => s.logged && s.summary.trim())
               .map((s) => (

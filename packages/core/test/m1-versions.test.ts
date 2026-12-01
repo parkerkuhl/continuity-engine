@@ -129,6 +129,23 @@ const WRITES: WriteCase[] = [
     run: async (c) => c.storage.createChapter({ campaignId: (await camp(c)).id, number: 1, title: "Siege", summaryMd: "x" }, AI),
   },
   {
+    method: "updateChapter",
+    objectType: "chapter",
+    prepare: async (c) => c.storage.createChapter({ campaignId: (await camp(c)).id, number: 1, title: "Siege", summaryMd: "x", recapMd: "r" }, AI),
+    run: (c, ch) => c.storage.updateChapter(ch.id, { recapStatus: "approved" }, AI),
+  },
+  {
+    method: "createPassage",
+    objectType: "voice_passage",
+    run: async (c) => c.storage.createPassage({ campaignId: (await camp(c)).id, bodyMd: "Rain on the wall." }, AI),
+  },
+  {
+    method: "updatePassage",
+    objectType: "voice_passage",
+    prepare: async (c) => c.storage.createPassage({ campaignId: (await camp(c)).id, bodyMd: "Rain on the wall." }, AI),
+    run: (c, p) => c.storage.updatePassage(p.id, { pinned: true }, AI),
+  },
+  {
     method: "createGmNote",
     objectType: "gm_note",
     run: async (c) =>
