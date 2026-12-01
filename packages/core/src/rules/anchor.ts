@@ -5,6 +5,7 @@
 import type { CampaignSettings } from "../enums";
 import type { Entity, Update, VoiceAnchor, VoicePassage } from "../storage/types";
 import type { EntityContext } from "./precedence";
+import type { ScenePace } from "./prose";
 import tells from "./tells.json";
 
 /** Built-in default-voice tells: literal phrases (counted by the drift measure) and habits (described only). */
@@ -55,6 +56,8 @@ export interface BeforeYouWrite {
   voice: VoiceReminder | null;
   /** Two or three favorite passages: pinned first, then a rotation by logged scene count. */
   passages: PassageExample[];
+  /** The last logged scene's prose check, so the GM varies what it overused (SPEC "Prose check"). */
+  lastProse: ScenePace | null;
   voiceCards: VoiceCard[];
   facts: FactToHonor[];
 }

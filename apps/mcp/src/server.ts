@@ -547,6 +547,11 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           .default([])
           .describe("secret sections, secret quick facts or secret timeline entries someone learned this scene; the PC learning one shows it in the player view"),
         story_time: z.string().optional().describe("when this scene happens in the story, e.g. \"dusk, 3rd day after the siege\"; moves the story's now, and updates without their own story_time take it"),
+        prose: z
+          .string()
+          .max(60000)
+          .optional()
+          .describe("the scene's narration word for word as you posted it (your replies only), for the prose check: the server counts stock phrases, avoid-list phrases and wording copied from the sample or favorites, and stores only the counts"),
         next: z
           .object({ present: z.array(z.string()), place: z.string().optional(), threads: z.array(z.string()).default([]) })
           .optional()
@@ -567,6 +572,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           ...(a.pc_changes && { pcChanges: a.pc_changes }),
           secretsLearned: a.secrets_learned,
           ...(a.story_time && { storyTime: a.story_time }),
+          ...(a.prose && { prose: a.prose }),
         });
         if (!r.ok) return refused(r.refusal);
         let text = md.renderLogged(r.value, { reanchor: !a.next });
@@ -581,6 +587,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           scene_id: r.value.scene.id,
           updates: r.value.results.map((x) => (x.ok ? { seq: x.update.seq, status: x.status } : { status: "refused", rule: x.refusal.rule })),
           voice_audit_due: r.value.voiceAuditDue,
+          ...(r.value.voiceStats && { prose_check: { words: r.value.voiceStats.words, tells_per_1k: r.value.voiceStats.tellsPer1k, copied: r.value.voiceStats.copied.length } }),
         });
       })(),
   );

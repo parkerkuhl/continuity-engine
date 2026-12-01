@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { GmHealth } from "@continuity/core";
 import { app, campaignScope, scopeTitle } from "@/lib/server";
 import { sceneLabel } from "@/lib/format";
 
@@ -21,6 +22,63 @@ function Card({ title, ok, children, hint }: { title: string; ok: boolean; child
       {hint && <p className="mt-1 text-[13px] text-faint">{hint}</p>}
       {children && <div className="mt-3 text-[14px]">{children}</div>}
     </section>
+  );
+}
+
+type Drift = GmHealth["drift"];
+
+/**
+ * Drift reduction round 3 (SPEC "Prose check"): stock and avoid-list phrases per 1,000 words in each scene the GM
+ * passed its prose for, so drift shows as the bars growing within a chat and dropping after a fresh one.
+ */
+function DriftCard({ drift }: { drift: Drift }) {
+  const last = drift.at(-1);
+  const hits = (x: Drift[number]) => Object.values(x.stats.tells).reduce((a, b) => a + b, 0) + Object.values(x.stats.avoid).reduce((a, b) => a + b, 0);
+  const clean = !last || (hits(last) === 0 && last.stats.copied.length === 0);
+  const max = Math.max(1, ...drift.map((x) => x.stats.tellsPer1k));
+  const totals = new Map<string, number>();
+  for (const x of drift) for (const [p, n] of Object.entries({ ...x.stats.tells, ...x.stats.avoid })) totals.set(p, (totals.get(p) ?? 0) + n);
+  const top = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const half = Math.floor(drift.length / 2);
+  const rate = (xs: Drift) => {
+    const w = xs.reduce((a, x) => a + x.stats.words, 0);
+    const n = xs.reduce((a, x) => a + (x.stats.tellsPer1k * x.stats.words) / 1000, 0);
+    return w ? Math.round((n / w) * 10000) / 10 : 0;
+  };
+  return (
+    <div className="col-span-full">
+      <Card
+        title="Voice drift"
+        ok={clean}
+        hint="Stock phrases and avoid-list phrases per 1,000 words, in each scene the GM sent its prose with log_scene. Bars that grow mean the voice is slipping; a new chat should bring them down."
+      >
+        {drift.length === 0 ? (
+          <p className="text-muted">No prose checked yet. It fills in once the GM passes each scene&apos;s narration to log_scene.</p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {drift.length >= 4 && (
+              <p>
+                First half of the checked scenes: <b>{rate(drift.slice(0, half))}</b> per 1,000 words. Second half: <b>{rate(drift.slice(half))}</b>.
+              </p>
+            )}
+            <ol className="flex flex-col gap-1" aria-label="Phrases per 1,000 words, scene by scene">
+              {drift.map((x) => (
+                <li key={x.scene.id} className="grid grid-cols-[72px_1fr_auto] items-center gap-3 text-[13px]">
+                  <span className="text-muted tabular-nums">{sceneLabel(x.scene)}</span>
+                  <span className="h-2.5 rounded-full bg-sunken" aria-hidden>
+                    <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(x.stats.tellsPer1k > 0 ? 2 : 0, (x.stats.tellsPer1k / max) * 100)}%` }} />
+                  </span>
+                  <span className="tabular-nums">
+                    {x.stats.tellsPer1k} <span className="text-faint">· {x.stats.words} words{x.stats.copied.length ? ` · ${x.stats.copied.length} copied` : ""}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            {top.length > 0 && <p className="text-muted">Most used: {top.map(([p, n]) => `“${p}” ×${n}`).join(", ")}</p>}
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -100,6 +158,7 @@ export default async function HealthPage({ params }: { params: Promise<{ campaig
         <Card title="Voice audit" ok={!h.voice || h.voice.scenesSinceAudit < h.voice.every} hint={h.voice ? `Due every ${h.voice.every} scenes and at each chapter opening.` : "No voice anchor set yet."}>
           {h.voice && <p>{h.voice.scenesSinceAudit} scene{h.voice.scenesSinceAudit === 1 ? "" : "s"} since the last audit.</p>}
         </Card>
+        <DriftCard drift={h.drift} />
       </div>
     </>
   );

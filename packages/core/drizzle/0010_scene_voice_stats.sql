@@ -1,0 +1,1 @@
+ALTER TABLE `scenes` ADD `voice_stats` text;

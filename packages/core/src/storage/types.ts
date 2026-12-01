@@ -23,6 +23,7 @@ import type {
   EntityType,
   ObjectType,
   RecapStatus,
+  VoiceStats,
   SeverityPolicy,
   Source,
   Visibility,
@@ -230,9 +231,11 @@ export interface Scene {
   loggedAt: string | null;
   /** When the scene happens in the story (free text). The latest logged one is the campaign's "now". */
   storyTime: string | null;
+  /** Counts from the prose check (SPEC "Prose check"), or null when no prose was passed. */
+  voiceStats: VoiceStats | null;
 }
 
-export type ScenePatch = Partial<Pick<Scene, "placeEntityId" | "presentEntityIds" | "summaryMd" | "loggedAt" | "storyTime">>;
+export type ScenePatch = Partial<Pick<Scene, "placeEntityId" | "presentEntityIds" | "summaryMd" | "loggedAt" | "storyTime" | "voiceStats">>;
 
 export interface Session {
   id: string;

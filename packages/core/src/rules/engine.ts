@@ -31,13 +31,15 @@ import {
   type ImageType,
   type PageStatus,
   type UpdateStatus,
+  type VoiceStats,
 } from "../enums";
 import { hasLevel2Heading } from "../markdown/sections";
 import { exportWorld, exportWorldImages, importWorld, type Files } from "../markdown/world";
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
-import { PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceReminder } from "./anchor";
+import { measureProse, type ScenePace } from "./prose";
+import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -260,6 +262,8 @@ export interface GmHealth {
   updates: { live: number; proposed: number; superseding: number; superseded: number; retracted: number; missingStoryTime: number };
   voice: { scenesSinceAudit: number; every: number } | null;
   checks: ContinuityCheck[];
+  /** Prose check counts per logged scene that had one, oldest first (the GM health drift card). */
+  drift: ScenePace[];
 }
 
 /** An open thread left alone for a while, with how many logged scenes have passed since it last changed. */
@@ -352,6 +356,10 @@ export interface SceneLogged {
   checks: ContinuityCheck[];
   /** The voice lines that close the result when no `next` scene is loaded (SPEC "Re-anchoring"). */
   voice: VoiceReminder | null;
+  /** Counts from the prose check when `prose` was passed (SPEC "Prose check"); the prose itself isn't stored. */
+  voiceStats: VoiceStats | null;
+  /** When a voice audit is due: the prose check numbers over the scenes since the last one. */
+  drift: { scenes: number; words: number; tellsPer1k: number; copied: number } | null;
 }
 
 /** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
@@ -487,6 +495,43 @@ export class RulesEngine {
     return pickPassages(all, logged);
   }
 
+  /**
+   * The prose check of one scene's narration: the built-in tells (unless the campaign's `tells` setting is off),
+   * the anchor's avoid list, and runs copied from the voice sample or any favorite, retired ones included.
+   */
+  private async proseCheck(campaign: Campaign, prose: string): Promise<VoiceStats> {
+    const anchor = await this.storage.getVoiceAnchor(campaign.id);
+    const passages = await this.storage.listPassages(campaign.id, { includeRetired: true });
+    return measureProse(prose, {
+      tells: campaign.settings?.tells === "off" ? [] : DEFAULT_TELLS.phrases,
+      avoid: anchor?.avoidList ?? [],
+      examples: [...(anchor ? [anchor.sampleVerbatim] : []), ...passages.map((x) => x.bodyMd)],
+    });
+  }
+
+  /** Logged scenes with a prose check, oldest first. */
+  private async checkedScenes(campaign: Campaign): Promise<ScenePace[]> {
+    return (await this.storage.listScenes(campaign.id))
+      .filter((x) => x.loggedAt && x.voiceStats)
+      .sort((a, b) => a.chapter - b.chapter || a.number - b.number)
+      .map((x) => ({ scene: { id: x.id, chapter: x.chapter, number: x.number }, stats: x.voiceStats! }));
+  }
+
+  /** The newest logged scene's prose check, for the next Before you write block (null when it had none). */
+  private async lastProse(campaign: Campaign): Promise<ScenePace | null> {
+    const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt).sort((a, b) => b.chapter - a.chapter || b.number - a.number)[0];
+    return logged?.voiceStats ? { scene: { id: logged.id, chapter: logged.chapter, number: logged.number }, stats: logged.voiceStats } : null;
+  }
+
+  /** Prose check totals over the last `n` checked scenes, for the voice audit nudge. */
+  private async driftSince(campaign: Campaign, n: number): Promise<SceneLogged["drift"]> {
+    const recent = (await this.checkedScenes(campaign)).slice(-n);
+    if (!recent.length) return null;
+    const words = recent.reduce((a, x) => a + x.stats.words, 0);
+    const hits = recent.reduce((a, x) => a + Math.round((x.stats.tellsPer1k * x.stats.words) / 1000), 0);
+    return { scenes: recent.length, words, tellsPer1k: words ? Math.round((hits / words) * 10000) / 10 : 0, copied: recent.reduce((a, x) => a + x.stats.copied.length, 0) };
+  }
+
   /** The story's "now": the story time of the latest logged scene that has one, else the campaign's as-of moment. */
   async storyNow(campaign: Campaign): Promise<string | null> {
     const logged = (await this.storage.listScenes(campaign.id)).filter((x) => x.loggedAt && x.storyTime);
@@ -604,6 +649,7 @@ export class RulesEngine {
         missingStoryTime: live.filter((u) => !u.storyTime?.trim()).length,
       },
       voice: anchor ? { scenesSinceAudit: anchor.scenesSinceAudit, every: VOICE_AUDIT_SCENES } : null,
+      drift: await this.checkedScenes(campaign),
       checks: standing,
     };
   }
@@ -833,6 +879,7 @@ export class RulesEngine {
         passages: anchor ? await this.passagesFor(campaign) : [],
         voiceCards: voiceCards(entities, pcId, findVoiceSection),
         facts: factsToHonor(honorOrder),
+        lastProse: await this.lastProse(campaign),
       },
     });
   }
@@ -862,6 +909,7 @@ export class RulesEngine {
         passages: anchor ? await this.passagesFor(campaign) : [],
         voiceCards: voiceCards(entities, pcId, findVoiceSection),
         facts: factsToHonor(entities),
+        lastProse: await this.lastProse(campaign),
       },
     });
   }
@@ -1204,6 +1252,8 @@ export class RulesEngine {
     secretsLearned?: SecretLearned[];
     /** When the scene happens in the story. Moves the campaign's "now"; updates without their own story time take it. */
     storyTime?: string;
+    /** The scene's narration as posted, for the prose check (SPEC "Prose check"). Counted, never stored. */
+    prose?: string;
   }): Promise<Result<SceneLogged>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
@@ -1306,6 +1356,7 @@ export class RulesEngine {
     if (!scene) {
       scene = await this.storage.createScene({ campaignId: campaign.id, chapter: campaign.currentChapter }, AI("log_scene"));
     }
+    const voiceStats = input.prose?.trim() ? await this.proseCheck(campaign, input.prose) : null;
     scene = await this.storage.updateScene(
       scene.id,
       {
@@ -1314,6 +1365,7 @@ export class RulesEngine {
         placeEntityId: place?.id ?? scene.placeEntityId,
         loggedAt: new Date().toISOString(),
         ...(storyTime && { storyTime }),
+        ...(voiceStats && { voiceStats }),
       },
       AI("log_scene"),
     );
@@ -1409,7 +1461,7 @@ export class RulesEngine {
     const leakPages = new Map<string, Entity>([...present.value, ...(place ? [place] : [])].map((e) => [e.id, e]));
     for (const u of stored) for (const id of u.entityIds) if (!leakPages.has(id)) { const e = await this.storage.getEntity(id); if (e) leakPages.set(id, e); }
     checks.push(...(await this.leakChecks(campaign, [...leakPages.values()], shown, new Set(stored.map((u) => u.id)), pcId)));
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings) });
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings), voiceStats, drift: voiceAuditDue ? await this.driftSince(campaign, VOICE_AUDIT_SCENES) : null });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
