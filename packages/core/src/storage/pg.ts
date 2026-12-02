@@ -472,6 +472,7 @@ export class PgStorage implements Storage {
         loggedAt: null,
         storyTime: null,
         voiceStats: null,
+        voiceRefreshes: [],
       };
       await tx.insert(s.scenes).values(scene);
       return { result: scene, objectId: scene.id, before: null, after: scene };
@@ -779,6 +780,14 @@ export class PgStorage implements Storage {
       await tx.update(s.campaigns).set({ lastSessionAt: at }).where(eq(s.campaigns.id, campaignId));
       return { session, previous };
     });
+  }
+
+  async noteVoiceRefresh(sceneId: string): Promise<Scene> {
+    const scene = await this.db.select().from(s.scenes).where(eq(s.scenes.id, sceneId)).limit(1).then(first);
+    if (!scene) throw new StorageError("not_found", `scene ${sceneId} not found`);
+    const voiceRefreshes = [...(scene.voiceRefreshes ?? []), this.stamp()];
+    await this.db.update(s.scenes).set({ voiceRefreshes }).where(eq(s.scenes.id, sceneId));
+    return { ...scene, voiceRefreshes };
   }
 
   async closeSession(id: string): Promise<Session> {

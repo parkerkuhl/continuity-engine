@@ -233,6 +233,8 @@ export interface Scene {
   storyTime: string | null;
   /** Counts from the prose check (SPEC "Prose check"), or null when no prose was passed. */
   voiceStats: VoiceStats | null;
+  /** When `refresh_voice` ran for this scene, oldest first (bookkeeping, no `versions` row). */
+  voiceRefreshes: string[];
 }
 
 export type ScenePatch = Partial<Pick<Scene, "placeEntityId" | "presentEntityIds" | "summaryMd" | "loggedAt" | "storyTime" | "voiceStats">>;
@@ -439,6 +441,8 @@ export interface Storage {
   getOpenSession(campaignId: string): Promise<Session | null>;
   recordReads(sessionId: string, entityIds: string[]): Promise<void>;
   hasRead(sessionId: string, entityId: string): Promise<boolean>;
+  /** Stamps a `refresh_voice` call on the scene (bookkeeping: no `versions` row). */
+  noteVoiceRefresh(sceneId: string): Promise<Scene>;
 
   // lookup
   resolveEntity(worldId: string, ref: string, opts?: { campaignId?: string | null }): Promise<Resolution>;

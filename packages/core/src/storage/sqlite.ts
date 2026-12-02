@@ -453,6 +453,7 @@ export class SqliteStorage implements Storage {
         loggedAt: null,
         storyTime: null,
         voiceStats: null,
+        voiceRefreshes: [],
       };
       tx.insert(s.scenes).values(scene).run();
       return { result: scene, objectId: scene.id, before: null, after: scene };
@@ -763,6 +764,14 @@ export class SqliteStorage implements Storage {
       tx.update(s.campaigns).set({ lastSessionAt: at }).where(eq(s.campaigns.id, campaignId)).run();
       return { session, previous };
     });
+  }
+
+  async noteVoiceRefresh(sceneId: string): Promise<Scene> {
+    const scene = this.db.select().from(s.scenes).where(eq(s.scenes.id, sceneId)).get();
+    if (!scene) throw new StorageError("not_found", `scene ${sceneId} not found`);
+    const voiceRefreshes = [...(scene.voiceRefreshes ?? []), this.stamp()];
+    this.db.update(s.scenes).set({ voiceRefreshes }).where(eq(s.scenes.id, sceneId)).run();
+    return { ...scene, voiceRefreshes };
   }
 
   async closeSession(id: string): Promise<Session> {

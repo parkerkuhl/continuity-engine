@@ -78,6 +78,13 @@
       "when": 1796139049783,
       "tag": "0010_scene_voice_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796250472043,
+      "tag": "0011_scene_voice_refreshes",
+      "breakpoints": true
     }
   ]
 }

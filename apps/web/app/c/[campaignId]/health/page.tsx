@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { GmHealth } from "@continuity/core";
 import { app, campaignScope, scopeTitle } from "@/lib/server";
-import { sceneLabel } from "@/lib/format";
+import { ago, sceneLabel } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -147,6 +147,28 @@ export default async function HealthPage({ params }: { params: Promise<{ campaig
         </Card>
         <Card title="To the PC labels" ok={!h.missingToPc.length} hint="Characters with no short label for what they are to the PC.">
           {h.missingToPc.length > 0 && <p>{h.missingToPc.map((e, i) => <span key={e.id}>{i > 0 && ", "}{page(e)}</span>)}</p>}
+        </Card>
+        <Card title="Canon pages" ok={!h.thinCanon.length} hint="Canon characters whose page still lacks canon detail. Claude fills them from the setting's files before they next speak or act.">
+          {h.thinCanon.length > 0 && list(h.thinCanon.map((x) => <>{page(x.entity)} <span className="text-faint">(missing {x.missing.join(", ")})</span></>))}
+        </Card>
+        <Card
+          title="Voice refreshes"
+          ok={!h.voiceRefreshes.length || h.voiceRefreshes.some((x) => x.count > 0)}
+          hint="How often Claude re-read the voice mid-scene with refresh_voice (it should every third reply in a long scene)."
+        >
+          {h.voiceRefreshes.length === 0 ? (
+            <p className="text-muted">No scenes yet.</p>
+          ) : (
+            list(
+              h.voiceRefreshes.slice(-8).map((x) => (
+                <>
+                  {sceneLabel(x.scene)}
+                  {!x.scene.logged && " (open)"}: {x.count === 0 ? "none" : x.count === 1 ? "once" : `${x.count} times`}
+                  {x.last && <span className="text-faint"> (last {ago(x.last)})</span>}
+                </>
+              )),
+            )
+          )}
         </Card>
         <Card title="Updates" ok={!u.proposed} hint="The review backlog, and how often the GM replaces old updates instead of stacking new ones.">
           {list([
