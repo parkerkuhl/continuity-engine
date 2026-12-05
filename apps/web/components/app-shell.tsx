@@ -49,6 +49,19 @@ function Badge({ n, conflict }: { n: number; conflict?: boolean }) {
   );
 }
 
+/** A titled group of sidebar links (direction D: Read, Run the game, GM only). */
+function NavGroup({ title, children }: { title: string; children: ReactNode }) {
+  const id = `nav-${title.toLowerCase().replace(/\W+/g, "-")}`;
+  return (
+    <div role="group" aria-labelledby={id} className="flex flex-col gap-0.5">
+      <span id={id} className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-nav-muted uppercase">
+        {title}
+      </span>
+      {children}
+    </div>
+  );
+}
+
 async function Sidebar({ scope }: { scope?: Scope }) {
   const theme = (await cookies()).get("theme")?.value;
   const c = scope?.campaign ?? null;
@@ -60,37 +73,43 @@ async function Sidebar({ scope }: { scope?: Scope }) {
     const waiting = queue.items.length + changes.length + pages.length;
     nav = (
       <>
-        <NavLink href={`${base}/wiki`} also={`${base}/e/`}>
-          Wiki
-        </NavLink>
-        <NavLink href={`${base}/review`}>
-          Review queue
-          <Badge n={waiting} conflict={queue.items.some((i) => !!i.update.conflictsWith)} />
-        </NavLink>
-        <NavLink href={`${base}/cast`}>Cast</NavLink>
-        <NavLink href={`${base}/timeline`}>Timeline</NavLink>
-        <NavLink href={`${base}/glossary`}>Glossary</NavLink>
-        <NavLink href={`${base}/story`}>Story so far</NavLink>
-        <NavLink href={`${base}#threads`}>
-          Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
-        </NavLink>
-        <NavLink href={`${base}#rulings`}>
-          Rulings <span className="text-xs text-nav-muted">{d!.rulings.length}</span>
-        </NavLink>
-        <NavLink href={`${base}#chapters`}>Chapters</NavLink>
-        <NavLink href={`${base}#voice`}>Voice</NavLink>
-        <NavLink href={base} exact>
-          Campaign settings
-        </NavLink>
-        <NavLink href={`${base}/health`}>GM health</NavLink>
-        <NavLink href={`${base}/gm`}>
-          GM notes
-          {!scope!.spoilers && (
-            <span role="img" aria-label="Hidden in player view" title="Hidden in player view" className="text-nav-muted">
-              <LockIcon />
-            </span>
-          )}
-        </NavLink>
+        <NavGroup title="Read">
+          <NavLink href={`${base}/wiki`} also={`${base}/e/`}>
+            Wiki
+          </NavLink>
+          <NavLink href={`${base}/cast`}>Cast</NavLink>
+          <NavLink href={`${base}/story`}>Story so far</NavLink>
+          <NavLink href={`${base}/timeline`}>Timeline</NavLink>
+          <NavLink href={`${base}/glossary`}>Glossary</NavLink>
+        </NavGroup>
+        <NavGroup title="Run the game">
+          <NavLink href={`${base}/review`}>
+            Review queue
+            <Badge n={waiting} conflict={queue.items.some((i) => !!i.update.conflictsWith)} />
+          </NavLink>
+          <NavLink href={`${base}#threads`}>
+            Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
+          </NavLink>
+          <NavLink href={`${base}#rulings`}>
+            Rulings <span className="text-xs text-nav-muted">{d!.rulings.length}</span>
+          </NavLink>
+          <NavLink href={`${base}#chapters`}>Chapters</NavLink>
+          <NavLink href={`${base}#voice`}>Voice</NavLink>
+          <NavLink href={base} exact>
+            Campaign settings
+          </NavLink>
+        </NavGroup>
+        <NavGroup title="GM only">
+          <NavLink href={`${base}/health`}>GM health</NavLink>
+          <NavLink href={`${base}/gm`}>
+            GM notes
+            {!scope!.spoilers && (
+              <span role="img" aria-label="Hidden in player view" title="Hidden in player view" className="text-nav-muted">
+                <LockIcon />
+              </span>
+            )}
+          </NavLink>
+        </NavGroup>
       </>
     );
   } else if (scope) {
@@ -98,26 +117,32 @@ async function Sidebar({ scope }: { scope?: Scope }) {
     const pages = await pageQueue(scope);
     nav = (
       <>
-        <NavLink href={base} exact also={`${base}/e/`}>
-          Wiki
-        </NavLink>
-        <NavLink href={`${base}/review`}>
-          Review queue
-          <Badge n={pages.length} />
-        </NavLink>
-        <NavLink href={`${base}/timeline`}>Timeline</NavLink>
-        <NavLink href={`${base}/glossary`}>Glossary</NavLink>
-        {row?.campaigns.map((x) => (
-          <NavLink key={x.id} href={`/c/${x.id}`}>
-            {x.name} <span className="text-xs text-nav-muted">ch {x.currentChapter}</span>
+        <NavGroup title="World">
+          <NavLink href={base} exact also={`${base}/e/`}>
+            Wiki
           </NavLink>
-        ))}
+          <NavLink href={`${base}/review`}>
+            Review queue
+            <Badge n={pages.length} />
+          </NavLink>
+          <NavLink href={`${base}/timeline`}>Timeline</NavLink>
+          <NavLink href={`${base}/glossary`}>Glossary</NavLink>
+        </NavGroup>
+        {!!row?.campaigns.length && (
+          <NavGroup title="Campaigns">
+            {row.campaigns.map((x) => (
+              <NavLink key={x.id} href={`/c/${x.id}`}>
+                {x.name} <span className="text-xs text-nav-muted">ch {x.currentChapter}</span>
+              </NavLink>
+            ))}
+          </NavGroup>
+        )}
       </>
     );
   } else {
     const rows = await (await app()).views.home();
     nav = (
-      <>
+      <NavGroup title="Worlds">
         <NavLink href="/" exact>
           All worlds
         </NavLink>
@@ -126,7 +151,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
             {r.world.name}
           </NavLink>
         ))}
-      </>
+      </NavGroup>
     );
   }
   return (
@@ -155,7 +180,7 @@ async function Sidebar({ scope }: { scope?: Scope }) {
             )}
           </div>
         )}
-        <div className="flex flex-col gap-0.5">{nav}</div>
+        <div className="flex flex-col gap-4">{nav}</div>
         {scope && (
           <div className="mt-auto flex flex-col gap-0.5 border-t border-nav-line pt-4">
             <a href={c ? `/c/${c.id}/export` : `/w/${scope.world.id}/export`} className="px-3 py-2 text-nav-muted hover:text-white">
