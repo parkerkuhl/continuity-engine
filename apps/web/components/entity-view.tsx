@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { findToPcSection, toPcLabel, type Provenance, type Scope, type Version } from "@continuity/core";
+import { findToPcSection, findVoiceSection, toPcLabel, type Provenance, type Scope, type Version } from "@continuity/core";
 import { redirect } from "next/navigation";
 import { addSection, approvePage, editAliases, editSection, editSummary, markCanon, rejectPage, restoreVersion } from "@/app/actions";
 import { ago, sceneLabel } from "@/lib/format";
@@ -105,6 +105,10 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
   // Who this character is to the PC, from the campaign's "To the PC" section (already filtered by the view).
   const toPcSection = scope.campaign && page.type === "character" ? findToPcSection(page.sections) : undefined;
   const toPc = toPcSection ? toPcLabel(toPcSection.bodyMd) : null;
+  // Direction D: a character's voice card shows as a pull quote at the top of the page.
+  const voiceSection = page.type === "character" ? findVoiceSection(page.sections) : undefined;
+  const firstName = page.name.split(" ")[0] ?? page.name;
+  const pcFirst = scope.pc?.name.split(/[ ,]/)[0];
 
   /** What play recorded for an outline slot, shown under its prose. */
   const recorded = (key: string): ReactNode => {
@@ -177,6 +181,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
 
   const sectionCard = (s: (typeof page.sections)[number], extra: ReactNode, compact = false) => {
     const secret = s.visibility === "secret";
+    const quote = !compact && !secret && s === voiceSection;
     return (
       <InlineEditor
         key={s.id}
@@ -186,10 +191,18 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
         label={`section ${s.heading}`}
         context={`${page.name} · ${s.heading}`}
         labelledBy={`s-${s.id}`}
-        className={secret ? "rounded-xl border border-dashed border-secret-line bg-secret-tint px-6 py-5" : compact ? "card-sm" : "card"}
+        className={
+          secret
+            ? "rounded-md border border-dashed border-secret-line bg-secret-tint px-6 py-5"
+            : compact
+              ? "card-sm"
+              : quote
+                ? "border-l-[3px] border-accent-ink py-1 pl-5"
+                : "border-b border-line-soft pb-6"
+        }
         title={
-          <h2 id={`s-${s.id}`} className={compact ? "text-[15px] font-semibold" : TITLE}>
-            {s.heading}
+          <h2 id={`s-${s.id}`} className={compact ? "text-[15px] font-semibold" : quote ? "caps" : TITLE}>
+            {quote ? `How ${firstName} speaks` : s.heading}
           </h2>
         }
         meta={
@@ -206,7 +219,13 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
           </>
         }
       >
-        <Markdown links={links} self={page.slug}>{s.bodyMd}</Markdown>
+        {quote ? (
+          <div className="text-[18px] text-ink italic">
+            <Markdown links={links} self={page.slug}>{s.bodyMd}</Markdown>
+          </div>
+        ) : (
+          <Markdown links={links} self={page.slug}>{s.bodyMd}</Markdown>
+        )}
         {proposalsFor(s.id).map((v) => (
           <div key={v.update.id} className="mt-3 flex flex-col gap-2 rounded-[10px] border border-warn-line bg-warn-tint px-4 py-3">
             <div className="text-xs font-semibold tracking-[0.6px] text-warn uppercase">The GM proposes · #{v.update.seq}</div>
@@ -327,7 +346,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
   };
 
   return (
-    <>
+    <div className="entity-d contents">
       <nav aria-label="Breadcrumb" className="text-[13px] text-faint">
         <Link href={wiki} className="link">
           Wiki
@@ -348,16 +367,24 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
         {page.name}
       </nav>
 
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="flex flex-[1_1_420px] flex-col gap-2.5">
-          <h1 className="font-serif text-[32px] leading-[1.1] font-semibold sm:text-[40px]">{page.name}</h1>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="pill bg-accent-soft py-[3px] text-accent-ink">{TYPE_LABEL[page.type]}</span>
+      <header className="flex flex-wrap items-end gap-4 border-b border-line pb-5">
+        <div className="flex flex-[1_1_420px] flex-col gap-2">
+          <div className="caps">
+            {TYPE_LABEL[page.type]}
             {toPc && (
-              <a href={`#s-${toPcSection?.id}`} className="pill bg-surface py-[3px] text-ink ring-1 ring-line-strong" aria-label={`To the PC: ${toPc}`}>
-                To the PC: <b className="ml-1">{toPc}</b>
-              </a>
+              <>
+                {" · "}
+                <a href={`#s-${toPcSection?.id}`} className="hover:underline" aria-label={`To the PC: ${toPc}`}>
+                  To {pcFirst ?? "the PC"}: {toPc}
+                </a>
+              </>
             )}
+          </div>
+          <h1 className="font-display text-[36px] leading-[1.05] font-bold text-ink sm:text-[46px]">{page.name}</h1>
+          {page.summary.trim() && (
+            <p className="line-clamp-2 max-w-3xl font-display text-[18px] text-body italic sm:text-[19px]">{page.summary.replace(/[#*_`>\[\]]/g, "").split(/\n+/)[0]}</p>
+          )}
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             <SourcePill source={page.source} prefix />
             {page.campaignId && <span className="pill bg-sunken py-[3px] text-body">This campaign only</span>}
             <details className="group w-full min-w-0 text-[13px] text-muted sm:w-auto">
@@ -375,11 +402,11 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
           </div>
         </div>
         <div className="hidden gap-2 sm:flex">
-          <a href="#add-section-heading" className="btn-primary">
+          <a href="#add-section-heading" className="btn">
             Add section
           </a>
         </div>
-      </div>
+      </header>
 
       {page.status === "proposed" && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border-2 border-pending bg-surface px-4 py-2 sm:px-5 sm:py-3">
@@ -449,7 +476,8 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
           </nav>
 
           <div className="flex flex-wrap items-start gap-6">
-            <article className="flex min-w-0 flex-[2_1_480px] flex-col gap-4">
+            <article className="flex min-w-0 flex-[2_1_480px] flex-col gap-6">
+              {voiceSection && sectionCard(voiceSection, null)}
               <InlineEditor
                 action={editSummary}
                 body={page.summary}
@@ -457,8 +485,9 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                 label="summary"
                 context={`${page.name} · Current state`}
                 labelledBy="summary-h"
+                className="rounded-md border border-line bg-surface px-6 py-5"
                 title={
-                  <h2 id="summary-h" className="label">
+                  <h2 id="summary-h" className="caps">
                     Current state
                   </h2>
                 }
@@ -487,6 +516,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
 
               {profile.outline.map((o) => {
                 if (o.sectionId === "hidden") return null;
+                if (voiceSection && o.sectionId === voiceSection.id) return null; // shown first, as the pull quote
                 const extra = recorded(o.key);
                 const sec = o.sectionId ? page.sections.find((x) => x.id === o.sectionId) : undefined;
                 if (sec && sec === toPcSection && toPc) return null;
@@ -544,9 +574,30 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
             </article>
 
             <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
-              <ImageCard image={page.image} target={{ entityId: page.id }} path={path} name={page.name} kind="image" />
-              {toPcSection && toPc && sectionCard(toPcSection, null, true)}
-              <QuickFacts scope={scope} entityId={page.id} path={path} facts={view.facts} pages={links} />
+              <div className="infobox">
+                <ImageCard image={page.image} target={{ entityId: page.id }} path={path} name={page.name} kind="image" />
+                {toPcSection && toPc && sectionCard(toPcSection, null, true)}
+                <QuickFacts scope={scope} entityId={page.id} path={path} facts={view.facts} pages={links} />
+                {scope.campaign && profile.scenes.length > 0 && (
+                  <section aria-labelledby="story-h" className="card-sm flex flex-col gap-2">
+                    <h2 id="story-h">In this story</h2>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+                      <dt className="text-muted">Last seen</dt>
+                      <dd>
+                        {chapterTag(profile.scenes[0]!.chapter)} · scene {profile.scenes[0]!.number}
+                      </dd>
+                      <dt className="text-muted">Scenes</dt>
+                      <dd>{profile.scenes.length}</dd>
+                      {profile.threads.length > 0 && (
+                        <>
+                          <dt className="text-muted">Threads</dt>
+                          <dd>{profile.threads.filter((t) => t.state === "open").length} open</dd>
+                        </>
+                      )}
+                    </dl>
+                  </section>
+                )}
+              </div>
               <PagePlace
                 entityId={page.id}
                 campaignId={campaignId}
@@ -708,7 +759,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
           </section>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
