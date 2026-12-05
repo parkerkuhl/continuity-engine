@@ -92,6 +92,14 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     };
   };
 
+  /** The open campaign of this world, if one is open (canon gaps then also ask for a To the PC line). */
+  const openCampaignOf = async (worldId: string): Promise<string | null> => {
+    const s = await session(undefined);
+    if (!s.ok) return null;
+    const c = await engine.sessionCampaign(s.value);
+    return c.ok && c.value.worldId === worldId ? c.value.id : null;
+  };
+
   const guard = (fn: () => Promise<CallToolResult>) => async () => {
     try {
       return await fn();
@@ -198,7 +206,8 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           r.value.status === "proposed"
             ? `Stored as **proposed** (entity_id: ${r.value.id}): a draft until the user approves it in the web app. Show it to them; revise with edit_entity if they ask.`
             : `Stored as **confirmed** (entity_id: ${r.value.id}).`;
-        return reply(md.renderStoredPage(r.value, note), { entity_id: r.value.id, slug: r.value.slug, status: r.value.status });
+        const gaps = await engine.canonGapsOf(r.value.id, a.campaign_id ?? (await openCampaignOf(a.world_id)));
+        return reply(md.renderStoredPage(r.value, note) + md.renderCanonGaps(gaps), { entity_id: r.value.id, slug: r.value.slug, status: r.value.status });
       })(),
   );
 
@@ -247,7 +256,9 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           r.value.status === "proposed"
             ? "Stored; the page is **proposed** until the user approves it in the web app (logged in the changelog)."
             : "Stored as **confirmed** (logged in the changelog).";
-        return reply(md.renderStoredPage(r.value, note), { entity_id: r.value.id, status: r.value.status });
+        const sc = "sessionId" in where ? await engine.sessionCampaign(where.sessionId) : null;
+        const gaps = await engine.canonGapsOf(r.value.id, sc?.ok ? sc.value.id : null);
+        return reply(md.renderStoredPage(r.value, note) + md.renderCanonGaps(gaps), { entity_id: r.value.id, status: r.value.status });
       })(),
   );
 

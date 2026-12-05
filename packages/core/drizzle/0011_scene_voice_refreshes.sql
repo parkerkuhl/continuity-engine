@@ -1,0 +1,1 @@
+ALTER TABLE `scenes` ADD `voice_refreshes` text DEFAULT '[]' NOT NULL;

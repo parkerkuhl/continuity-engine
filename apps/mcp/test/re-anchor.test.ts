@@ -92,7 +92,7 @@ describe("refresh_voice", () => {
     const r = await engine.refreshVoice({ sessionId });
     if (!r.ok) throw new Error(r.refusal.message);
     const text = renderRefresh(r.value);
-    expect(text.startsWith("# Mid-scene refresh (ch-01-s2)")).toBe(true);
+    expect(text.startsWith("# Mid-scene refresh (ch-01-s2, refresh 1 this scene)")).toBe(true);
     const [open, secret] = text.split(GM_ONLY);
     expect(open).toContain(BEFORE_YOU_WRITE);
     expect(open).toContain("- **Ana:** Says 'aye'. Never swears.");

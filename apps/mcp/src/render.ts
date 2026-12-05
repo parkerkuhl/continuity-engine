@@ -130,6 +130,13 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
       "Give each one before they speak again: `edit_entity` with section key `voice` (two or three lines on how they talk, a few verbal habits, one sample line in their own words), after reading them.",
       ...o.missingVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}, in ${x.scenes} scenes)`),
     );
+  if (o.thinCanon.length)
+    lines.push(
+      "",
+      "## Canon characters with thin pages",
+      CANON_FILL,
+      ...o.thinCanon.map((x) => `- ${x.entity.name} (${x.entity.slug}): ${x.missing.join(", ")}`),
+    );
   lines.push("", "## Rulings", ...(o.rulings.length ? o.rulings.map((r) => `- "${r.text}"${r.origin === "user_edit" ? " (from a page edit)" : ""}`) : ["None yet."]));
   // The story so far and the voice come last: the freshest text in a new chat is where to pick up and how to sound.
   if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
@@ -235,9 +242,21 @@ export function renderContext(c: SceneContext): string {
   return lines.join("\n");
 }
 
+const CANON_FILL =
+  "Before they next speak or act, read their entry in the setting's source files and fill what's missing with `edit_entity`, as canon says it at the story's moment (canon detail, not a stub). Where canon covers something (their voice, looks, history, ties), use canon and invent nothing; invent only where canon is silent. What the PC doesn't know yet goes in a secret section: pass `knows` with the characters who do, without the PC.";
+
+/** The fill nudge after create_entity or edit_entity on a canon character (SPEC "Canon pages"); empty when complete. */
+export function renderCanonGaps(missing: string[] | null): string {
+  if (!missing?.length) return "";
+  return ["", "## Canon page still thin", `Missing: ${missing.join(", ")}.`, CANON_FILL].join("\n");
+}
+
 /** refresh_voice: the Before you write block for the scene in progress, mid-scene. */
-export function renderRefresh(r: { scene: { chapter: number; number: number; loggedAt: string | null } | null; beforeYouWrite: BeforeYouWrite }): string {
-  const head = r.scene ? `# Mid-scene refresh (${sceneTag(r.scene.chapter, r.scene.number)}${r.scene.loggedAt ? ", the last logged scene" : ""})` : "# Mid-scene refresh (no scene yet)";
+export function renderRefresh(r: { scene: { chapter: number; number: number; loggedAt: string | null; voiceRefreshes?: string[] } | null; beforeYouWrite: BeforeYouWrite }): string {
+  const n = r.scene?.voiceRefreshes?.length ?? 0;
+  const head = r.scene
+    ? `# Mid-scene refresh (${sceneTag(r.scene.chapter, r.scene.number)}${r.scene.loggedAt ? ", the last logged scene" : ""}${n ? `, refresh ${n} this scene` : ""})`
+    : "# Mid-scene refresh (no scene yet)";
   const closing = beforeYouWrite(r.beforeYouWrite);
   const lines = [head, "Write the next reply against this, not against your last few replies.", ...(closing.open.length ? closing.open : ["", "No voice anchor or facts stored yet."])];
   if (closing.secret.length) lines.push("", "---", GM_ONLY, ...closing.secret);
@@ -373,6 +392,8 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
       ...(found.length ? [...found, "Vary these from the next reply on; the next Before you write block lists them again."] : ["Clean: nothing from the avoid list or the stock phrases, and nothing copied."]),
     );
   }
+  const refreshes = r.scene.voiceRefreshes?.length ?? 0;
+  lines.push("", refreshes ? `Voice refreshed ${refreshes === 1 ? "once" : `${refreshes} times`} this scene (refresh_voice).` : "Voice not refreshed this scene (refresh_voice wasn't called).");
   if (r.voiceAuditDue) {
     const d = r.drift;
     lines.push(
