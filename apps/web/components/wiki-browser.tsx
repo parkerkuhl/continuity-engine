@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { imageUrl } from "./image-card";
 import { levenshtein, slugify, type Entity, type Scope } from "@continuity/core";
 import { app, basePath, wikiView, reviewQueue } from "@/lib/server";
 import { setWorldAsOf } from "@/app/actions";
@@ -209,7 +210,7 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
           <section key={t} aria-labelledby={groups.length > 1 ? `g-${t}` : undefined} className="flex flex-col gap-3">
             {groups.length > 1 && (
               <div className="flex items-baseline justify-between gap-3 border-b border-line pb-1.5">
-                <h2 id={`g-${t}`} className="flex items-baseline gap-2 font-serif text-xl font-semibold">
+                <h2 id={`g-${t}`} className="flex items-baseline gap-2 font-serif text-[24px] font-semibold">
                   {TYPE_PLURAL[t]} <span className="font-sans text-[13px] font-normal text-faint">{rows.length}</span>
                 </h2>
                 <Link href={`${base}/new?type=${t}`} className="link text-[13px]" aria-label={`New ${TYPE_LABEL[t].toLowerCase()} page`}>
@@ -338,8 +339,20 @@ function SourceLine({ e, pc }: { e: Entity; pc: string | undefined }) {
 
 function ToPc({ label }: { label: string }) {
   return (
-    <span className="pill self-start bg-accent-soft py-[2px] text-[12px] text-accent-ink" title="Who they are to the player character">
+    <span className="caps self-start normal-case tracking-[0.04em] text-[12.5px]" title="Who they are to the player character">
       {label}
+    </span>
+  );
+}
+
+/** The plate at the top of a wiki card: the page's image, or its initial on a tinted ground. */
+function Plate({ e }: { e: Entity }) {
+  if (e.image)
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={imageUrl(e.image)} alt="" className="h-28 w-full object-cover" loading="lazy" />;
+  return (
+    <span aria-hidden className="flex h-20 w-full items-center justify-center bg-accent-tint font-serif text-[34px] font-semibold text-accent-ink/70">
+      {e.name.replace(/^(the|a|an)\s+/i, "").charAt(0).toUpperCase()}
     </span>
   );
 }
@@ -351,20 +364,23 @@ function WikiCard({ r, href, pending, pc, grouped, drafts }: { r: WikiRow; href:
   return (
     <Link
       href={href}
-      className={`flex flex-col gap-1.5 rounded-xl border px-[18px] py-4 text-ink hover:border-accent ${unverified ? "border-dashed border-warn-dash bg-warn-tint" : "border-line bg-surface"}`}
+      className={`flex flex-col overflow-hidden rounded-md border text-ink hover:border-accent ${unverified ? "border-dashed border-warn-dash bg-warn-tint" : "border-line bg-surface"}`}
     >
-      {(!grouped || flagged) && (
-        <div className="flex justify-between gap-2 text-xs">
-          <span className="text-muted">{grouped ? "" : TYPE_LABEL[e.type]}</span>
-          <Flag e={e} p={pending} drafts={drafts} />
-        </div>
-      )}
-      <b className="font-serif text-[19px] leading-snug font-semibold">{e.name}</b>
-      {toPc && <ToPc label={toPc} />}
-      {line && <span className="line-clamp-2 text-muted">{line}</span>}
-      <Why m={r.match} />
-      <span className="mt-auto pt-0.5">
-        <SourceLine e={e} pc={pc} />
+      <Plate e={e} />
+      <span className="flex flex-1 flex-col gap-1.5 border-t border-line-soft px-[18px] pt-3 pb-4">
+        {(!grouped || flagged) && (
+          <span className="flex justify-between gap-2 text-xs">
+            <span className="caps text-[11px]">{grouped ? "" : TYPE_LABEL[e.type]}</span>
+            <Flag e={e} p={pending} drafts={drafts} />
+          </span>
+        )}
+        <b className="font-serif text-[21px] leading-snug font-semibold">{e.name}</b>
+        {toPc && <ToPc label={toPc} />}
+        {line && <span className="line-clamp-2 text-muted">{line}</span>}
+        <Why m={r.match} />
+        <span className="mt-auto pt-0.5">
+          <SourceLine e={e} pc={pc} />
+        </span>
       </span>
     </Link>
   );
@@ -412,11 +428,12 @@ export async function WikiHeader({ scope, title }: { scope: Scope; title: string
   const w = scope.world;
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
+      <div className="flex flex-col gap-1.5">
+        <span className="caps">
+          {scope.campaign ? `${w.name} · ${scope.campaign.name}` : "World wiki"} · {n} page{n === 1 ? "" : "s"}
+        </span>
         <h1 className="page-title">{title}</h1>
-        <p className="mt-1.5 text-muted">
-          {n} page{n === 1 ? "" : "s"} · {scope.campaign ? "world canon plus this campaign's changes" : w.pitch || "world canon"}
-        </p>
+        <p className="font-serif text-lg text-body italic">{scope.campaign ? "World canon plus this campaign's changes" : w.pitch || "World canon"}</p>
         {!scope.campaign && (
           <details className="mt-1 text-[13px] text-muted">
             <summary className="cursor-pointer">

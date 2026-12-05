@@ -78,7 +78,7 @@ async function seed() {
   await c.call("open_campaign", { campaign_id: campaignId });
   await c.call("update_campaign", {
     campaign_id: campaignId, as_of: "Late autumn, year 212",
-    pc_sheet: { name: "Isolde Varre", stats: { might: 0, finesse: 1, wits: 2, presence: 1, resolve: 2 }, health: 6, stress: 1, inventory: ["father's oilskin", "tide tables", "brass oil-store key"], bonds: ["Corwen Hale (master)", "Jory Varre (brother)"] },
+    pc_sheet: { name: "Isolde Varre (keeper's apprentice, Gull Point light)", stats: { might: 0, finesse: 1, wits: 2, presence: 1, resolve: "+2 (after the storm night)", standing: "owes the harbour guild a winter of oil-runs since the wreck" }, health: "5/6 (bruised ribs)", stress: "2/6", inventory: ["father's oilskin", "tide tables", "brass oil-store key"], bonds: ["Corwen Hale (master)", "Jory Varre (brother)"] },
   });
   await c.call("set_voice_anchor", {
     campaign_id: campaignId,
