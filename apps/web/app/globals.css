@@ -7,7 +7,9 @@
  */
 @theme {
   --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-serif: "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
+  /* Direction D (2026-12 redesign): Spectral for titles, headings and prose across the app. */
+  --font-serif: Spectral, Georgia, serif;
+  --font-display: Spectral, Georgia, serif;
 
   --color-canvas: #f6f5f2;
   --color-surface: #ffffff;
@@ -239,10 +241,10 @@ body {
     @apply text-[13px] font-semibold tracking-[0.8px] text-muted uppercase;
   }
   .page-title {
-    @apply font-serif text-4xl leading-tight font-semibold;
+    @apply font-serif text-[34px] leading-tight font-bold sm:text-[40px];
   }
   .card-title {
-    @apply text-base font-semibold;
+    @apply font-serif text-[19px] font-semibold;
   }
   .section-title {
     @apply font-serif text-[22px] font-semibold;
@@ -311,6 +313,29 @@ body {
   }
   .hovercard-line {
     @apply text-muted;
+  }
+
+  /* Direction D, entity pages: Spectral headings and prose, small-caps labels, an infobox in the side column. */
+  .entity-d {
+    --font-serif: var(--font-display);
+  }
+  .entity-d .section-title {
+    @apply text-[24px];
+  }
+  .caps {
+    @apply text-xs font-semibold tracking-[0.12em] text-accent-ink uppercase;
+  }
+  .infobox {
+    @apply overflow-hidden rounded-md border border-t-4 border-line border-t-accent-ink bg-surface;
+  }
+  .infobox > * + * {
+    @apply border-t border-line-soft;
+  }
+  .infobox .card-sm {
+    @apply rounded-none border-0 bg-transparent;
+  }
+  .infobox h2 {
+    @apply text-xs font-semibold tracking-[0.12em] text-accent-ink uppercase;
   }
 }
 

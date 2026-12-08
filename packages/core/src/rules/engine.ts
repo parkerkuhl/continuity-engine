@@ -39,7 +39,7 @@ import { exportCampaign, exportCampaignImages, importCampaign } from "../markdow
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
 import { measureProse, type ScenePace } from "./prose";
-import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceReminder } from "./anchor";
+import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceCard, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -367,6 +367,8 @@ export interface SceneLogged {
   checks: ContinuityCheck[];
   /** The voice lines that close the result when no `next` scene is loaded (SPEC "Re-anchoring"). */
   voice: VoiceReminder | null;
+  /** The voice cards of the characters in the logged scene (not the PC), shown with the voice lines: the cast often carries on. */
+  voiceCards: VoiceCard[];
   /** Counts from the prose check when `prose` was passed (SPEC "Prose check"); the prose itself isn't stored. */
   voiceStats: VoiceStats | null;
   /** When a voice audit is due: the prose check numbers over the scenes since the last one. */
@@ -1530,7 +1532,10 @@ export class RulesEngine {
     const leakPages = new Map<string, Entity>([...present.value, ...(place ? [place] : [])].map((e) => [e.id, e]));
     for (const u of stored) for (const id of u.entityIds) if (!leakPages.has(id)) { const e = await this.storage.getEntity(id); if (e) leakPages.set(id, e); }
     checks.push(...(await this.leakChecks(campaign, [...leakPages.values()], shown, new Set(stored.map((u) => u.id)), pcId)));
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings), voiceStats, drift: voiceAuditDue ? await this.driftSince(campaign, VOICE_AUDIT_SCENES) : null });
+    const castContexts: EntityContext[] = [];
+    for (const e of present.value) if (e.type === "character" && e.id !== pcId) castContexts.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
+    const cards = voiceCards(castContexts, pcId, findVoiceSection);
+    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings), voiceCards: cards, voiceStats, drift: voiceAuditDue ? await this.driftSince(campaign, VOICE_AUDIT_SCENES) : null });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */

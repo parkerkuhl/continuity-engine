@@ -87,23 +87,28 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
   const pc = (d.pcSheet?.data ?? null) as Record<string, unknown> | null;
   const va = d.voiceAnchor;
   const passages = await (await app()).engine.storage.listPassages(c.id, { includeRetired: true });
-  const pcName = pc && typeof pc.name === "string" ? pc.name : scope.pc?.name;
+  const pcName = (pc && typeof pc.name === "string" ? pc.name : scope.pc?.name)?.split(" (")[0];
   const unlabeled = scope.pc
     ? (await wikiView(scope)).flatMap((g) => g.entities).filter((r) => r.entity.type === "character" && r.entity.id !== scope.pc!.id && !r.toPc).length
     : 0;
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="page-title">{c.name}</h1>
-          <p className="mt-1.5 text-muted">
-            World: {scope.world.name} · Chapter {c.currentChapter}
-            {c.asOfStoryTime && <> · as of {c.asOfStoryTime}</>}
-            {c.lastSessionAt && <> · Last session {new Date(c.lastSessionAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</>}
-          </p>
+      <header className="flex flex-col gap-2 border-b border-line pb-5">
+        <span className="caps">Campaign · Chapter {c.currentChapter} in progress</span>
+        <h1 className="page-title">{c.name}</h1>
+        {c.asOfStoryTime && <p className="font-serif text-lg text-body italic">As of {c.asOfStoryTime}</p>}
+        <div className="mt-1 flex flex-wrap gap-2 text-[13px]">
+          <Link href={`/w/${scope.world.id}`} className="rounded-full border border-line bg-surface px-3 py-1 text-muted hover:border-accent hover:text-ink">
+            World: <span className="font-medium text-ink">{scope.world.name}</span>
+          </Link>
+          {c.lastSessionAt && (
+            <span className="rounded-full border border-line bg-surface px-3 py-1 text-muted">
+              Last session <span className="font-medium text-ink">{new Date(c.lastSessionAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+            </span>
+          )}
         </div>
-      </div>
+      </header>
 
       <nav aria-label="What's next" className="grid grid-cols-2 gap-3 md:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
         <NextTile href={`${path}/review`} n={queued.length + changes.length + draftPages.length} label="to review" sub={reviewSplit} done="Review queue is clear" hot />
@@ -288,7 +293,7 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
         </p>
         {va ? (
           <>
-            <blockquote className="border-l-2 border-line-strong pl-3 font-serif text-[15px] whitespace-pre-line text-body italic">{va.sampleVerbatim}</blockquote>
+            <blockquote className="border-l-[3px] border-accent-ink py-1 pl-4 font-serif text-[18px] leading-relaxed whitespace-pre-line text-ink italic">{va.sampleVerbatim}</blockquote>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
               <dt className="text-muted">Interior voice</dt>
               <dd>{cap(va.interiorLevel)}</dd>

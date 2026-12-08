@@ -30,15 +30,17 @@ export const VERSION = "0.1.0";
 
 type Status = Record<string, unknown>;
 
+// No structuredContent: Claude's clients (claude.ai, Desktop, Code) hand the model structuredContent instead of
+// the text blocks when both are present, which hid every Markdown reply (Before you write included) from the GM.
+// The JSON status rides along as the second text block (SPEC "Tools": Markdown plus a small JSON status).
 function reply(text: string, status: Status): CallToolResult {
-  return { content: [{ type: "text", text }, { type: "text", text: JSON.stringify({ ok: true, ...status }) }], structuredContent: { ok: true, ...status } };
+  return { content: [{ type: "text", text }, { type: "text", text: JSON.stringify({ ok: true, ...status }) }] };
 }
 
 function refused(r: Refusal): CallToolResult {
   return {
     isError: true,
     content: [{ type: "text", text: md.refusalText(r) }, { type: "text", text: JSON.stringify({ ok: false, rule: r.rule, ref: r.ref ?? null }) }],
-    structuredContent: { ok: false, rule: r.rule, message: r.message, suggestions: r.suggestions ?? [] },
   };
 }
 

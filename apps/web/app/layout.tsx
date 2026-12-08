@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import "@fontsource-variable/inter";
-import "@fontsource-variable/source-serif-4";
+import "@fontsource/spectral/400.css";
+import "@fontsource/spectral/400-italic.css";
+import "@fontsource/spectral/600.css";
+import "@fontsource/spectral/700.css";
 import "./globals.css";
 
 export const metadata: Metadata = { title: "Continuity Engine", description: "Browse, edit and review your campaign wiki." };
