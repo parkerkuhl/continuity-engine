@@ -2,7 +2,7 @@
 // log_scene and open_campaign (SPEC "Re-anchoring").
 import { describe, expect, it } from "vitest";
 import { RulesEngine, SqliteStorage } from "@continuity/core";
-import { BEFORE_YOU_WRITE, GM_ONLY, renderContext, renderLogged, renderOpened, renderRefresh } from "../src/render";
+import { BEFORE_YOU_WRITE, DRAFT_CHECK_AGAIN, GM_ONLY, renderContext, renderLogged, renderOpened, renderRefresh } from "../src/render";
 
 async function setup() {
   const storage = SqliteStorage.open(":memory:");
@@ -22,7 +22,7 @@ async function setup() {
 }
 
 describe("Before you write in get_context", () => {
-  it("comes after every page and right before GM ONLY, with the cards of those present and the facts", async () => {
+  it("comes first, before every page, with the cards of those present, the facts and a draft check; the reply ends pointing back to it", async () => {
     const { engine, sessionId } = await setup();
     await engine.logScene({
       sessionId,
@@ -37,10 +37,15 @@ describe("Before you write in get_context", () => {
     if (!r.ok) throw new Error(r.refusal.message);
     const text = renderContext(r.value);
     const at = text.indexOf(BEFORE_YOU_WRITE);
-    expect(at).toBeGreaterThan(text.indexOf("A long background."));
-    expect(at).toBeGreaterThan(text.lastIndexOf("## Ana ("));
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(text.indexOf("A long background."));
+    expect(at).toBeLessThan(text.indexOf("## Ana ("));
+    expect(at).toBeLessThan(text.indexOf("## Where we left off") === -1 ? Infinity : text.indexOf("## Where we left off"));
     const [open, secret] = text.split(GM_ONLY);
-    const closing = open!.slice(at);
+    expect(open!.trimEnd().replace(/\n---$/, "").trimEnd().endsWith(DRAFT_CHECK_AGAIN)).toBe(true);
+    const closing = open!.slice(at, text.indexOf("## Pacing"));
+    expect(closing).toContain("### Draft check");
+    expect(closing).toContain("No two characters share a joke");
     expect(closing).toContain("> Rain on the wall.");
     expect(closing).toContain("Avoid these phrases: triplets; a testament to");
     expect(closing).toContain("- **Ana:** Says 'aye'. Never swears.");
@@ -61,8 +66,19 @@ describe("voice on log_scene and open_campaign", () => {
     if (!r.ok) throw new Error(r.refusal.message);
     const text = renderLogged(r.value, { reanchor: true });
     expect(text).toContain("## Before the next scene");
-    expect(text.trimEnd().endsWith("a dash in every paragraph")).toBe(true);
+    expect(text).toContain("a dash in every paragraph");
+    expect(text).toContain("### Draft check");
     expect(renderLogged(r.value)).not.toContain("## Before the next scene");
+  });
+
+  it("log_scene's re-anchor carries the voice cards of the characters in the scene, not the PC", async () => {
+    const { engine, sessionId } = await setup();
+    const r = await engine.logScene({ sessionId, summary: "S.", present: ["Marro", "Ana"], updates: [] });
+    if (!r.ok) throw new Error(r.refusal.message);
+    const text = renderLogged(r.value, { reanchor: true });
+    expect(text).toContain("### Voices from this scene");
+    expect(text).toContain("- **Ana:** Says 'aye'. Never swears.");
+    expect(text).toContain("No two characters share a joke");
   });
 
   it("open_campaign ends with the voice anchor, after the load guide and the story so far", async () => {

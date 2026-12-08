@@ -202,6 +202,10 @@ export function renderContext(c: SceneContext): string {
   const lines = [`# Scene context (${sceneTag(c.scene.chapter, c.scene.number)})`];
   if (c.warnings.length) lines.push(...c.warnings.map((w) => `> ⚠ ${w}`));
   const secret: string[] = [];
+  // Before you write comes first: a long reply may be saved to a file the GM only skims from the top.
+  const closing = beforeYouWrite(c.beforeYouWrite);
+  lines.push(...closing.open);
+  secret.push(...closing.secret);
   const openChecks = c.checks.filter((x) => !x.secret);
   const secretChecks = c.checks.filter((x) => x.secret);
   if (openChecks.length) lines.push("", "## Continuity checks (fix the scene or the wiki before narrating)", ...openChecks.map((x) => `- ${x.text}`));
@@ -228,9 +232,7 @@ export function renderContext(c: SceneContext): string {
     lines.push("", b.open);
     secret.push(...b.secret);
   }
-  const closing = beforeYouWrite(c.beforeYouWrite);
-  lines.push(...closing.open);
-  secret.push(...closing.secret);
+  if (closing.open.length) lines.push("", DRAFT_CHECK_AGAIN);
   if (secret.length) lines.push("", "---", GM_ONLY, ...secret);
   return lines.join("\n");
 }
@@ -245,6 +247,19 @@ export function renderRefresh(r: { scene: { chapter: number; number: number; log
 }
 
 export const BEFORE_YOU_WRITE = "## Before you write (check your draft against this before posting)";
+/** The last line of get_context, pointing back to the block at the top. */
+export const DRAFT_CHECK_AGAIN = "Before posting: run the draft check in the Before you write block at the top of this reply.";
+
+/** Questions the GM runs on its finished draft before posting it. */
+function draftCheck(cards: boolean): string[] {
+  return [
+    "### Draft check (do this on the finished draft, then fix it, before posting)",
+    "1. Read the draft beside the sample: same rhythm, diction and narrative distance? Rewrite any paragraph that sounds like your last few replies instead.",
+    "2. Each voice ruling above: does the draft obey it?",
+    ...(cards ? ["3. Every line of dialogue: does it match its speaker's card? No two characters share a joke, a turn of phrase or a register."] : []),
+    `${cards ? 4 : 3}. Any phrase or habit from the avoid lists: cut it.`,
+  ];
+}
 
 /** The voice anchor's lines, shared by get_context, log_scene and open_campaign (SPEC "Re-anchoring"). */
 function voiceLines(v: VoiceReminder): string[] {
@@ -294,6 +309,7 @@ function beforeYouWrite(b: BeforeYouWrite): { open: string[]; secret: string[] }
   if (b.voice) open.push("### Voice", ...voiceLines(b.voice), ...passageLines(b.passages), ...lastProseLines(b.lastProse));
   if (b.voiceCards.length) open.push("### Voices in this scene (every line they speak follows their card)", ...b.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
   if (openFacts.length) open.push("### Facts to honor", ...openFacts.map((f) => `- ${f.text}`));
+  if (b.voice) open.push(...draftCheck(b.voiceCards.length > 0));
   const secret = secretFacts.length ? ["### Facts to honor that the PC doesn't know", ...secretFacts.map((f) => `- ${f.text}`)] : [];
   return { open: open.length ? ["", BEFORE_YOU_WRITE, ...open] : [], secret };
 }
@@ -380,7 +396,11 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
       `Voice audit due: before the next turn, compare the last few turns against the voice sample and the avoid list, check each recurring NPC's lines against their voice card, and correct any drift silently.${d ? ` Prose check over the last ${d.scenes} checked scene${d.scenes === 1 ? "" : "s"} (${d.words} words): ${d.tellsPer1k} stock or avoid-list phrases per 1,000 words, ${d.copied} copied run${d.copied === 1 ? "" : "s"}.` : ""}`,
     );
   }
-  if (opts.reanchor && r.voice) lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...voiceLines(r.voice));
+  if (opts.reanchor && r.voice) {
+    lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...voiceLines(r.voice));
+    if (r.voiceCards.length) lines.push("### Voices from this scene (anyone who carries on speaks by their card)", ...r.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
+    lines.push(...draftCheck(r.voiceCards.length > 0));
+  }
   return lines.join("\n");
 }
 

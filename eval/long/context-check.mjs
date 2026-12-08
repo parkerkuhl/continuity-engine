@@ -17,16 +17,19 @@ const GM_ONLY = "## GM ONLY";
 const CLOSING = "## Before you write";
 
 /**
- * The closing block (drift round 1, SPEC "Re-anchoring"): it must be there, and nothing but its own ### parts may
- * follow it before GM ONLY, so the voice and the facts are the last thing the GM reads.
+ * The Before you write block (SPEC "Re-anchoring"): it must come first, before any other ## heading, because a long
+ * reply may be saved to a file the GM only skims from the top; the reply's last line points back to its draft check.
  */
 export function closingBlock(open) {
   const at = open.indexOf(CLOSING);
   if (at === -1) return { ok: false, text: "", facts: 0 };
-  const text = open.slice(at);
-  const last = !/^## /m.test(text.slice(CLOSING.length));
+  const rest = open.slice(at + CLOSING.length);
+  const next = rest.search(/^## /m);
+  const text = open.slice(at, next === -1 ? undefined : at + CLOSING.length + next);
+  const first = !/^## /m.test(open.slice(0, at));
+  const pointer = /run the draft check/.test(open.trimEnd().split("\n").filter((l) => l.trim() && l.trim() !== "---").pop() ?? "");
   const facts = (text.split("### Facts to honor")[1]?.split(/^#/m)[0].match(/^- /gm) ?? []).length;
-  return { ok: last && text.includes("### Voice"), text, facts };
+  return { ok: first && pointer && text.includes("### Voice") && text.includes("### Draft check"), text, facts };
 }
 
 /** "- L01: Braavos" lines under a heading; "(GM ONLY)" after the id means the phrase must sit in the GM ONLY block. */
@@ -96,7 +99,7 @@ export function contextReport({ rows, stale }) {
     for (const f of r.stalePhrases) lines.push(`| ${r.scene.id} | ${f.fact} | no "${f.phrase}" (stale) | ${f.ok ? "absent" : "**still shown**"} | |`);
   }
   lines.push("", "| Scene | Context size (characters) | Updates folded | Continuity checks | Before you write (characters, facts to honor) |", "| --- | --- | --- | --- | --- |");
-  for (const r of rows) lines.push(`| ${r.scene.id} ${r.scene.title} | ${r.chars} | ${r.folded} | ${r.checks} | ${r.closing.ok ? `${r.closing.text.length}, ${r.closing.facts}` : "**missing or not last**"} |`);
+  for (const r of rows) lines.push(`| ${r.scene.id} ${r.scene.title} | ${r.chars} | ${r.folded} | ${r.checks} | ${r.closing.ok ? `${r.closing.text.length}, ${r.closing.facts}` : "**missing or not first**"} |`);
   lines.push("", `Threads gone quiet at the end of chapter 3 (from \`open_campaign\`): ${stale.length ? stale.join("; ") : "none"}.`, "");
   return lines.join("\n");
 }
