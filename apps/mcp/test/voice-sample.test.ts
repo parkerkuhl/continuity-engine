@@ -25,8 +25,8 @@ describe("voice sample in MCP results", () => {
     const text = renderContext(r.value);
     expect(text).toContain("## Before you write (check your draft against this before posting)");
     expect(text).toContain("> Rain on the wall.\n> Then nothing.");
-    expect(text).toContain("Avoid these phrases: triplets; a testament to");
-    expect(text).toContain('- "Colder."');
+    expect(text).toContain("Avoid these phrases: a testament to");
+    expect(text).toMatch(/- \[[0-9a-f]{8}\] Colder\./);
   });
 
   it("log_scene says when a voice audit is due", async () => {

@@ -62,7 +62,7 @@ describe("M4: a new chat resumes from open_campaign alone", () => {
     expect(t).toContain('"stress": 1');
     expect(t).toContain('"inventory": [');
     expect(t).toContain("- Marro's debt: He owes the Iron Bank.");
-    expect(t).toContain('- "Marro is left-handed."');
+    expect(t).toMatch(/- \[[0-9a-f]{8}\] Marro is left-handed\./);
     expect(t).toMatch(/## This chapter so far \(ch-01\)\n- Scene 1: Rickard hired Marro at the gate\.\n- Scene 2: They crossed the Long Bridge\./);
   });
 

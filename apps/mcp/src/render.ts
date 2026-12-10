@@ -2,7 +2,7 @@
  * Compact Markdown for Claude. Secret material (secret sections, GM notes) always goes in one final
  * `GM ONLY` block so it is easy not to read out (SPEC "Spoiler model").
  */
-import { FACT_FIELDS, findVoiceSection, hasHits, hitList } from "@continuity/core";
+import { FACT_FIELDS, PATTERN_LABELS, findVoiceSection, hasHits, hitList, rulingText, shortId } from "@continuity/core";
 import type {
   TimelineEntry,
   CampaignOpened,
@@ -31,11 +31,25 @@ import type {
   ScenePace,
   VoiceStats,
   VoicePassage,
+  RulingRecorded,
+  RuleLine,
+  SlippingRule,
+  ProsePattern,
 } from "@continuity/core";
 
 export const GM_ONLY = "## GM ONLY (secrets: don't show the player unless spoilers are on and they ask)";
 
 const sceneTag = (chapter: number, number: number) => `ch-${String(chapter).padStart(2, "0")}-s${number}`;
+
+/** A ruling line: its short id in brackets (what replaces, edit_ruling and slips take), then the rule. */
+const ruleItem = (r: RuleLine) => `- ${r.ref ? `[${r.ref}] ` : ""}${r.text.replace(/\n+/g, " ")}`;
+const rulingItem = (r: Ruling) => ruleItem({ ref: shortId(r.id), text: rulingText(r) });
+const KIND_HEADINGS: [Ruling["kind"], string][] = [
+  ["voice", "Voice rules"],
+  ["play", "How we play"],
+  ["canon", "Canon"],
+  ["character_inner_life", "The PC's inner life"],
+];
 
 const sceneRef = (r: SceneContext["recap"]["recent"][number]) => `${sceneTag(r.scene.chapter, r.scene.number)}${r.place ? ` at ${r.place.name}` : ""}`;
 
@@ -76,8 +90,10 @@ function changeLine(v: Version): string {
   } else if (v.objectType === "update" && after) {
     what = `update #${after.seq} is now ${after.status}`;
   } else if (v.objectType === "ruling" && after) {
-    what = "ruling";
-    text = `"${after.text}"`;
+    const r = after as unknown as Ruling;
+    const was = v.before as Ruling | null;
+    what = `ruling [${shortId(r.id)}]${was && r.status !== was.status ? (r.status === "retired" ? " retired" : " brought back") : was ? " reworded" : ""}`;
+    text = r.status === "retired" ? `"${rulingText(r)}" (no longer applies)` : `"${rulingText(r)}"`;
   } else if (v.objectType === "voice_anchor" && after) {
     const before = (v.before ?? {}) as Record<string, unknown>;
     const fields = ["sampleVerbatim", "profileMd", "interiorLevel", "avoidList"].filter((k) => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
@@ -130,7 +146,15 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
       "Give each one before they speak again: `edit_entity` with section key `voice` (two or three lines on how they talk, a few verbal habits, one sample line in their own words), after reading them.",
       ...o.missingVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}, in ${x.scenes} scenes)`),
     );
-  lines.push("", "## Rulings", ...(o.rulings.length ? o.rulings.map((r) => `- "${r.text}"${r.origin === "user_edit" ? " (from a page edit)" : ""}`) : ["None yet."]));
+  const live = o.rulings.filter((r) => r.status === "active");
+  const retiredCount = o.rulings.length - live.length;
+  lines.push("", "## Rulings (top precedence; the id in brackets is what record_ruling replaces and edit_ruling take)");
+  if (!live.length) lines.push("None yet.");
+  for (const [kind, title] of KIND_HEADINGS) {
+    const xs = live.filter((r) => r.kind === kind);
+    if (xs.length) lines.push(`### ${title}`, ...xs.map((r) => `${rulingItem(r)}${r.origin === "user_edit" ? " (from a page edit)" : ""}`));
+  }
+  if (retiredCount) lines.push(`_${retiredCount} retired or replaced ruling${retiredCount === 1 ? "" : "s"} not shown._`);
   // The story so far and the voice come last: the freshest text in a new chat is where to pick up and how to sound.
   if (o.chapters.length) lines.push("", "## Chapters", ...o.chapters.map((ch) => `- ch-${String(ch.number).padStart(2, "0")} ${ch.title}: ${ch.summaryMd}`));
   if (o.recap) {
@@ -219,7 +243,10 @@ export function renderContext(c: SceneContext): string {
   lines.push("", "## Pacing", pacingLine(c.pacing, c.entities.find((x) => x.entity.type === "place" && c.pacing.samePlace > 0)?.entity.name ?? null));
   if (c.agendas.length) secret.push("### Off-screen agendas of those present (what they want and are doing now)", ...c.agendas.map((a) => `- **${a.entity.name}**: ${a.note.bodyMd.replace(/\n+/g, " ")}`));
   if (c.threads.length) lines.push("", "## Threads in play", ...c.threads.map(({ thread: t, why }) => `- **${t.title}** (${why}): ${t.bodyMd.replace(/\n+/g, " ")}`));
-  if (c.rulings.length) lines.push("", "## Rulings (top precedence)", ...c.rulings.map((r) => `- "${r.text}"`));
+  const play = c.rulings.filter((r) => r.kind === "play");
+  const canon = c.rulings.filter((r) => r.kind !== "play");
+  if (play.length) lines.push("", "## How we play (top precedence)", ...play.map(rulingItem));
+  if (canon.length) lines.push("", "## Canon rulings (top precedence)", ...canon.map(rulingItem));
   const term = (t: SceneContext["glossary"][number]) => `- **${t.term}** (${t.category}): ${t.definition.replace(/\n+/g, " ")}`;
   const openTerms = c.glossary.filter((t) => !t.secret);
   const secretTerms = c.glossary.filter((t) => t.secret);
@@ -251,20 +278,31 @@ export const BEFORE_YOU_WRITE = "## Before you write (check your draft against t
 export const DRAFT_CHECK_AGAIN = "Before posting: run the draft check in the Before you write block at the top of this reply.";
 
 /** Questions the GM runs on its finished draft before posting it. */
-function draftCheck(cards: boolean): string[] {
+function draftCheck(o: { cards: boolean; slipping?: boolean; canon?: boolean }): string[] {
+  const steps = [
+    ...(o.slipping ? ["Each rule under Keep slipping: find every line that breaks it and rewrite that line. These are the ones you have been missing."] : []),
+    "Read the draft beside the sample: same rhythm, diction and narrative distance? Rewrite any paragraph that sounds like your last few replies instead.",
+    "Each voice rule above, one at a time: does every paragraph obey it?",
+    ...(o.cards ? ["Every line of dialogue: does it match its speaker's card? No two characters share a joke, a turn of phrase or a register."] : []),
+    ...(o.canon ? ["Each fact to honor and canon ruling: does the draft contradict any of them?"] : []),
+    "Any phrase or habit from the avoid lists: cut it.",
+  ];
+  return ["### Draft check (do this on the finished draft, then fix it, before posting)", ...steps.map((x, i) => `${i + 1}. ${x}`)];
+}
+
+/** Rules that keep slipping, first in the block (SPEC "Repeat slips"). */
+function slippingLines(xs: SlippingRule[]): string[] {
+  if (!xs.length) return [];
   return [
-    "### Draft check (do this on the finished draft, then fix it, before posting)",
-    "1. Read the draft beside the sample: same rhythm, diction and narrative distance? Rewrite any paragraph that sounds like your last few replies instead.",
-    "2. Each voice ruling above: does the draft obey it?",
-    ...(cards ? ["3. Every line of dialogue: does it match its speaker's card? No two characters share a joke, a turn of phrase or a register."] : []),
-    `${cards ? 4 : 3}. Any phrase or habit from the avoid lists: cut it.`,
+    "### Keep slipping (recent scenes broke these; check them first)",
+    ...xs.map((x) => `${ruleItem({ ref: x.ref, text: x.text })} (slipped in ${x.scenes.join(", ")})`),
   ];
 }
 
 /** The voice anchor's lines, shared by get_context, log_scene and open_campaign (SPEC "Re-anchoring"). */
 function voiceLines(v: VoiceReminder): string[] {
   const out = ["Sample (match its rhythm, diction and distance; imitate the manner, never reuse its phrases):", `> ${v.sample.replace(/\n/g, "\n> ")}`, `Interior level: ${v.interiorLevel}`];
-  if (v.voiceRulings.length) out.push("Voice rulings (they outrank the sample):", ...v.voiceRulings.map((r) => `- "${r}"`));
+  if (v.voiceRulings.length) out.push("Voice rules (they outrank the sample):", ...v.voiceRulings.map(ruleItem));
   if (v.avoid.length) out.push(`Avoid these phrases: ${v.avoid.join("; ")}`);
   if (v.habits.length) out.push(`Avoid these habits: ${v.habits.join("; ")}`);
   return out;
@@ -279,6 +317,8 @@ function proseLines(v: VoiceStats): string[] {
   if (tells.length) out.push(`- Stock phrases: ${tells.join(", ")}`);
   if (v.copied.length) out.push(`- Copied from the sample or a favorite: ${v.copied.map((c) => `"${c}"`).join(", ")}`);
   if (v.repeatedOpenings) out.push(`- ${v.repeatedOpenings} paragraph${v.repeatedOpenings === 1 ? "" : "s"} opened with the same word as the one before`);
+  const patterns = Object.entries(v.patterns ?? {}).filter(([p]) => p !== "same_openings" || !v.repeatedOpenings);
+  if (patterns.length) out.push(`- Patterns: ${patterns.map(([p, n]) => `${PATTERN_LABELS[p as ProsePattern] ?? p}${n > 1 ? ` ×${n}` : ""}`).join("; ")}`);
   return out;
 }
 
@@ -306,10 +346,12 @@ function beforeYouWrite(b: BeforeYouWrite): { open: string[]; secret: string[] }
   const open: string[] = [];
   const openFacts = b.facts.filter((f) => !f.secret);
   const secretFacts = b.facts.filter((f) => f.secret);
+  if (b.voice) open.push(...slippingLines(b.slipping));
   if (b.voice) open.push("### Voice", ...voiceLines(b.voice), ...passageLines(b.passages), ...lastProseLines(b.lastProse));
   if (b.voiceCards.length) open.push("### Voices in this scene (every line they speak follows their card)", ...b.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
-  if (openFacts.length) open.push("### Facts to honor", ...openFacts.map((f) => `- ${f.text}`));
-  if (b.voice) open.push(...draftCheck(b.voiceCards.length > 0));
+  const canon = b.canon.map((c) => `${ruleItem(c.rule).replace(/^- /, `- Ruling about ${c.entity.map((e) => e.name).join(", ")}: `)}`);
+  if (openFacts.length || canon.length) open.push("### Facts to honor", ...canon, ...openFacts.map((f) => `- ${f.text}`));
+  if (b.voice) open.push(...draftCheck({ cards: b.voiceCards.length > 0, slipping: b.slipping.length > 0, canon: openFacts.length + canon.length > 0 }));
   const secret = secretFacts.length ? ["### Facts to honor that the PC doesn't know", ...secretFacts.map((f) => `- ${f.text}`)] : [];
   return { open: open.length ? ["", BEFORE_YOU_WRITE, ...open] : [], secret };
 }
@@ -386,9 +428,12 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
     lines.push(
       "",
       `## Prose check (${v.words} words, ${v.tellsPer1k} stock or avoid-list phrases per 1,000 words${v.dashesPer1k ? `, ${v.dashesPer1k} dashes per 1,000` : ""})`,
-      ...(found.length ? [...found, "Vary these from the next reply on; the next Before you write block lists them again."] : ["Clean: nothing from the avoid list or the stock phrases, and nothing copied."]),
+      ...(found.length ? [...found, "Vary these from the next reply on; the next Before you write block lists them again."] : [v.words ? "Clean: nothing from the avoid list, the stock phrases or the patterns, and nothing copied." : "No prose checked."]),
     );
   }
+  if (r.proseNote) lines.push("", `> ⚠ ${r.proseNote}`);
+  if (r.ruleHits.length) lines.push("", "## Rules the prose check flagged in this scene", ...r.ruleHits.map((h) => `${ruleItem(h)} (${h.hits} hit${h.hits === 1 ? "" : "s"})`), "Fix these from the next reply on. If one was flagged by mistake, ignore it.");
+  if (r.unknownSlips.length) lines.push("", `> ⚠ These slips match no active ruling and weren't counted: ${r.unknownSlips.join(", ")}. Use the short ids in brackets.`);
   if (r.voiceAuditDue) {
     const d = r.drift;
     lines.push(
@@ -397,9 +442,9 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
     );
   }
   if (opts.reanchor && r.voice) {
-    lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...voiceLines(r.voice));
+    lines.push("", "## Before the next scene", "Call get_context with who is there before narrating. Write it against this voice, not against your last few replies:", ...slippingLines(r.slipping), ...voiceLines(r.voice));
     if (r.voiceCards.length) lines.push("### Voices from this scene (anyone who carries on speaks by their card)", ...r.voiceCards.map((v) => `- **${v.entity.name}:** ${v.body.replace(/\n+/g, " ")}`));
-    lines.push(...draftCheck(r.voiceCards.length > 0));
+    lines.push(...draftCheck({ cards: r.voiceCards.length > 0, slipping: r.slipping.length > 0 }));
   }
   return lines.join("\n");
 }
@@ -501,8 +546,27 @@ export function renderGmNotes(notes: GmNote[]): string {
   return lines.join("\n");
 }
 
-export function renderRuling(r: Ruling): string {
-  return `Ruling stored verbatim (top precedence):\n> ${r.text}`;
+export function renderRuling(x: RulingRecorded): string {
+  const r = x.ruling;
+  const kindName = KIND_HEADINGS.find(([k]) => k === r.kind)?.[1].toLowerCase() ?? r.kind;
+  const lines = [
+    r.status === "active" ? `Ruling [${shortId(r.id)}] stored (${kindName}, top precedence). The user's words:` : `Ruling [${shortId(r.id)}] is retired; it is no longer shown. The user's words:`,
+    `> ${r.text.replace(/\n/g, "\n> ")}`,
+    `Rule you follow: ${rulingText(r)}`,
+  ];
+  if (!r.rule && r.status === "active") lines.push("_No rule given, so you see the user's words. Pass rule (one short instruction) to make it easy to follow._");
+  if (r.entityIds.length) lines.push(`Shown with ${r.entityIds.length} page${r.entityIds.length === 1 ? "" : "s"} in get_context instead of the general list.`);
+  if (r.watch.length || r.patterns.length) lines.push(`The prose check counts: ${[...r.watch.map((w) => `"${w}"`), ...r.patterns.map((p) => PATTERN_LABELS[p])].join("; ")}.`);
+  if (x.retired.length) lines.push("", "Retired (replaced by this one):", ...x.retired.map(rulingItem));
+  if (x.similar.length)
+    lines.push(
+      "",
+      "Active rules that look alike:",
+      ...x.similar.map(rulingItem),
+      `If this restates one of them, tell the user and, with their OK, merge them: edit_ruling on [${shortId(r.id)}] with replaces and a rule that covers both. One clear rule is followed; three overlapping ones get skimmed.`,
+    );
+  if (r.kind === "voice" && x.active > 10) lines.push("", `${x.active} active voice rules now. Offer the user a consolidation: fold overlapping ones together with edit_ruling replaces.`);
+  return lines.join("\n");
 }
 
 export function renderCampaignUpdated(c: Campaign, pcSheet: PcSheet | null): string {

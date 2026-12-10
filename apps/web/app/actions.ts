@@ -407,6 +407,21 @@ export async function updatePassage(_: ActionState, f: FormData): Promise<Action
   return done(f, retired === true ? "Retired. It no longer comes back in scenes." : retired === false ? "Back in the rotation." : pinned ? "Pinned. It comes back in every scene." : "Unpinned. It rotates with the others.");
 }
 
+export async function editRuling(_: ActionState, f: FormData): Promise<ActionState> {
+  const retire = str(f, "retire");
+  const rule = f.get("rule");
+  const kind = str(f, "kind") as "canon" | "voice" | "character_inner_life" | "play" | undefined;
+  const r = await (await app()).engine.userEditRuling({
+    campaignId: req(f, "campaignId"),
+    rulingId: req(f, "rulingId"),
+    ...(typeof rule === "string" && { rule }),
+    ...(kind && { kind }),
+    ...(retire !== undefined && { retire: retire === "1" }),
+  });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, retire === "1" ? "Retired. The GM no longer sees it." : retire === "0" ? "Brought back." : "Rule saved. The GM sees it from the next scene.");
+}
+
 export async function setApprovalMode(_: ActionState, f: FormData): Promise<ActionState> {
   const mode = req(f, "mode") as "review" | "batch" | "autopilot" | "mixed";
   const minor = str(f, "minor") as "review" | "batch" | "autopilot" | undefined;

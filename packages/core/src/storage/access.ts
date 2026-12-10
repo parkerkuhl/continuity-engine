@@ -157,6 +157,11 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     },
     createRuling: async (input, meta) =>
       (await world(input.worldId)) && (!input.campaignId || (await campaign(input.campaignId))) ? inner.createRuling(input, meta) : denied(`world ${input.worldId}`),
+    getRuling: async (id) => {
+      const r = await inner.getRuling(id);
+      return r && (await world(r.worldId)) && (!r.campaignId || (await campaign(r.campaignId))) ? r : null;
+    },
+    updateRuling: async (id, patch, meta) => ((await scoped.getRuling(id)) ? inner.updateRuling(id, patch, meta) : denied(`ruling ${id}`)),
     listRulings: async (worldId, campaignId) => ((await world(worldId)) && (!campaignId || (await campaign(campaignId))) ? inner.listRulings(worldId, campaignId) : []),
     createScene: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createScene(input, meta) : denied(`campaign ${input.campaignId}`)),
     updateScene: async (id, patch, meta) => inner.updateScene(id, patch, meta), // scene ids come only from getLatestScene/listScenes, which are scoped

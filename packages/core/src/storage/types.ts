@@ -14,7 +14,10 @@ import type {
   CampaignSettings,
   PageStatus,
   ConflictRef,
+  ProsePattern,
+  RulingKind,
   RulingOrigin,
+  RulingStatus,
   Severity,
   UpdateStatus,
   UpdateType,
@@ -217,7 +220,23 @@ export interface Ruling {
   text: string;
   origin: RulingOrigin;
   createdAt: string;
+  kind: RulingKind;
+  /** The rule as the GM applies it, short and imperative. Null: the GM sees `text` (or its "[Applied as: ...]" part). */
+  rule: string | null;
+  status: RulingStatus;
+  /** The ruling that replaced this one, when it was retired by a merge. */
+  replacedById: string | null;
+  /** Pages the ruling is about; it shows with them (get_context) instead of in the general list. */
+  entityIds: string[];
+  /** Phrases the prose check counts against this rule. */
+  watch: string[];
+  /** Prose patterns the prose check counts against this rule (on top of those its wording implies). */
+  patterns: ProsePattern[];
 }
+
+/** The fields of a ruling that change after it is recorded (its `text`, the user's words, never does). */
+export type RulingPatch = Partial<Pick<Ruling, "kind" | "rule" | "status" | "replacedById" | "entityIds" | "watch" | "patterns">>;
+export type NewRuling = { worldId: string; campaignId?: string | null; text: string; origin: RulingOrigin; createdAt?: string } & RulingPatch;
 
 export interface Scene {
   id: string;
@@ -386,8 +405,10 @@ export interface Storage {
   listKnowers(targetType: "update" | "section" | "timeline_entry" | "fact", targetId: string): Promise<string[]>;
   /** Records that these entities know one of a page's (secret) quick facts. Returns everyone who now knows it. */
   addFactKnowers(entityId: string, factId: string, holderIds: string[], meta: WriteMeta): Promise<string[]>;
-  createRuling(input: { worldId: string; campaignId?: string | null; text: string; origin: RulingOrigin }, meta: WriteMeta): Promise<Ruling>;
-  /** World rulings plus, when given, that campaign's own. Oldest first. */
+  createRuling(input: NewRuling, meta: WriteMeta): Promise<Ruling>;
+  getRuling(id: string): Promise<Ruling | null>;
+  updateRuling(id: string, patch: RulingPatch, meta: WriteMeta): Promise<Ruling>;
+  /** World rulings plus, when given, that campaign's own, retired ones included. Oldest first. */
   listRulings(worldId: string, campaignId?: string | null): Promise<Ruling[]>;
   createScene(input: { campaignId: string; chapter: number; placeEntityId?: string | null; presentEntityIds?: string[] }, meta: WriteMeta): Promise<Scene>;
   updateScene(id: string, patch: ScenePatch, meta: WriteMeta): Promise<Scene>;

@@ -5,6 +5,7 @@ import { ActionForm } from "@/components/action-form";
 import { PcSheetBody, cap, text } from "@/components/pc-sheet";
 import { chapterTag } from "@/components/update-card";
 import { FavoritePassages } from "@/components/favorite-passages";
+import { RulingsCard } from "@/components/rulings-card";
 import { PASSAGE_WORDS } from "@continuity/core";
 import { app, campaignScope, scopeTitle, pageChanges, wikiView, reviewQueue, pageQueue, dashboard } from "@/lib/server";
 
@@ -274,15 +275,8 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
           </Card>
 
           <Card title="Rulings" id="rulings">
-            {d.rulings.length === 0 ? (
-              <p className="text-muted">None yet.</p>
-            ) : (
-              <ul className="flex flex-col gap-2 font-serif text-[15px]">
-                {d.rulings.map((r) => (
-                  <li key={r.id}>&ldquo;{r.text}&rdquo;</li>
-                ))}
-              </ul>
-            )}
+            <p className="text-[13px] text-muted">Canon and how-we-play rulings. Voice rulings are on the Voice card.</p>
+            <RulingsCard campaignId={c.id} path={path} rulings={d.rulings} only={["play", "canon", "character_inner_life"]} />
           </Card>
         </div>
       </div>
@@ -315,19 +309,12 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
                   </dd>
                 </>
               )}
-              {va.voiceRulings.length > 0 && (
-                <>
-                  <dt className="text-muted">Your rulings</dt>
-                  <dd>
-                    <ul className="list-disc pl-4">
-                      {va.voiceRulings.map((x, i) => (
-                        <li key={i}>&ldquo;{x}&rdquo;</li>
-                      ))}
-                    </ul>
-                  </dd>
-                </>
-              )}
             </dl>
+            <div className="flex flex-col gap-2 border-t border-line pt-3">
+              <h3 className="text-[13px] font-semibold tracking-[0.6px] text-muted uppercase">Voice rules</h3>
+              <p className="text-[13px] text-muted">What the GM checks every draft against. Keep them few and plain: fold overlapping ones into one and retire the rest.</p>
+              <RulingsCard campaignId={c.id} path={path} rulings={d.rulings} only={["voice"]} />
+            </div>
           </>
         ) : (
           <p className="text-muted">Set during intake, once you approve a sample. You can also write one here.</p>
