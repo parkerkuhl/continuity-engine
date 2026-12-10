@@ -80,6 +80,12 @@ const WRITES: WriteCase[] = [
     run: (c) => c.storage.createRuling({ worldId: c.world.id, text: "Dragons are extinct.", origin: "in_play" }, USER),
   },
   {
+    method: "updateRuling",
+    objectType: "ruling",
+    prepare: (c) => c.storage.createRuling({ worldId: c.world.id, text: "Dragons are extinct.", origin: "in_play" }, USER),
+    run: (c, r) => c.storage.updateRuling(r.id, { status: "retired" }, USER),
+  },
+  {
     method: "createScene",
     objectType: "scene",
     run: async (c) => c.storage.createScene({ campaignId: (await camp(c)).id, chapter: 1 }, AI),

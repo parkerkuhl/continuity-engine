@@ -35,7 +35,10 @@ import {
   type EntityType,
   Kebab,
   RecapStatus,
+  ProsePattern,
+  RulingKind,
   RulingOrigin,
+  RulingStatus,
   Severity,
   SeverityPolicy,
   ThreadState,
@@ -91,7 +94,17 @@ const VoiceFrontMatter = z.object({
   scenes_since_audit: z.number().int().min(0).default(0),
 });
 
-const RulingAttrs = z.object({ origin: RulingOrigin.default("in_play") });
+const RulingAttrs = z.object({
+  origin: RulingOrigin.default("in_play"),
+  kind: RulingKind.default("canon"),
+  status: RulingStatus.default("active"),
+  rule: z.string().optional(),
+  about: z.array(z.string()).default([]),
+  watch: z.array(z.string()).default([]),
+  patterns: z.array(ProsePattern).default([]),
+  /** The number of the ruling that replaced this one, in this file. */
+  replaced_by: z.number().int().min(1).optional(),
+});
 const ThreadAttrs = z.object({
   state: ThreadState.default("open"),
   tags: z.array(Kebab).default([]),
@@ -206,7 +219,18 @@ export async function exportCampaign(storage: Storage, campaignId: string, opts:
 
   const rulings = (await storage.listRulings(world.id, campaignId)).filter((r) => r.campaignId === campaignId);
   if (rulings.length) {
-    put("rulings.md", rulings.map((r, i) => `${heading(`Ruling ${i + 1}`, { origin: r.origin })}\n${escapeBody(r.text)}`.trimEnd()).join("\n\n") + "\n");
+    const numberOf = new Map(rulings.map((r, i) => [r.id, i + 1]));
+    const attrs = (r: (typeof rulings)[number]) => ({
+      origin: r.origin,
+      kind: r.kind === "canon" ? undefined : r.kind,
+      status: r.status === "active" ? undefined : r.status,
+      rule: r.rule ?? undefined,
+      about: slugs(r.entityIds),
+      watch: r.watch,
+      patterns: r.patterns,
+      replaced_by: r.replacedById ? numberOf.get(r.replacedById) : undefined,
+    });
+    put("rulings.md", rulings.map((r, i) => `${heading(`Ruling ${i + 1}`, attrs(r))}\n${escapeBody(r.text)}`.trimEnd()).join("\n\n") + "\n");
   }
 
   const sheet = await storage.getPcSheet(campaignId);
@@ -339,7 +363,7 @@ interface CampaignPlan {
   pages: { path: string; page: ReturnType<typeof parseEntityPage>; knows: Record<string, string[]> }[];
   overlays: { path: string; id: string; sections: NewSection[]; knows: Record<string, string[]>; worldKnows: Record<string, string[]>; facts: FactsFrontMatter }[];
   voice: (z.infer<typeof VoiceFrontMatter> & { sample: string; profile: string }) | null;
-  rulings: { text: string; origin: z.infer<typeof RulingOrigin> }[];
+  rulings: ({ text: string } & z.infer<typeof RulingAttrs>)[];
   pc: Record<string, unknown> | null;
   threads: { title: string; body: string; attrs: z.infer<typeof ThreadAttrs> }[];
   passages: { body: string; attrs: z.infer<typeof PassageAttrs> }[];
@@ -383,7 +407,7 @@ function planCampaign(files: Files): CampaignPlan {
       plan.voice = { ...fm, sample: get("Sample"), profile: get("Profile") };
     } else if (rel === "rulings.md") {
       for (const s of sections(splitOptionalFrontMatter(md, path).body, path)) {
-        plan.rulings.push({ text: s.body, origin: check(RulingAttrs, s.attrs, path, `"${s.title}"`).origin });
+        plan.rulings.push({ text: s.body, ...check(RulingAttrs, s.attrs, path, `"${s.title}"`) });
       }
     } else if (rel === "pc.md") {
       plan.pc = check(z.record(z.string(), z.unknown()), splitFrontMatter(md, path).data ?? {}, path);
@@ -484,6 +508,11 @@ function validate(plan: CampaignPlan, world: WorldIndex, taken: Set<string>, wor
       need(s.attrs.place, file, "place");
       needAll(s.attrs.present, file, "present");
     }
+  }
+
+  for (const r of plan.rulings) {
+    needAll(r.about, `${root}rulings.md`, "about");
+    if (r.replaced_by && r.replaced_by > plan.rulings.length) throw new PageFormatError(`${root}rulings.md`, `replaced_by ${r.replaced_by}: there are only ${plan.rulings.length} rulings`);
   }
 
   const seqs = new Set<number>();
@@ -602,7 +631,18 @@ export async function importCampaign(
     await addKnowers(o.id, o.worldKnows, "world");
   }
 
-  for (const r of plan.rulings) await storage.createRuling({ worldId: world.id, campaignId: cid, text: r.text, origin: r.origin }, meta);
+  const rulingIds: string[] = [];
+  for (const r of plan.rulings) {
+    const created = await storage.createRuling(
+      { worldId: world.id, campaignId: cid, text: r.text, origin: r.origin, kind: r.kind, status: r.status, rule: r.rule ?? null, entityIds: ids(r.about), watch: r.watch, patterns: r.patterns },
+      meta,
+    );
+    rulingIds.push(created.id);
+  }
+  for (const [i, r] of plan.rulings.entries()) {
+    const by = r.replaced_by ? rulingIds[r.replaced_by - 1] : undefined;
+    if (by) await storage.updateRuling(rulingIds[i]!, { replacedById: by }, meta);
+  }
   if (plan.voice) {
     const v = plan.voice;
     await storage.setVoiceAnchor(

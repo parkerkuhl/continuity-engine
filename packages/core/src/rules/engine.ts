@@ -32,6 +32,8 @@ import {
   type PageStatus,
   type UpdateStatus,
   type VoiceStats,
+  ProsePattern,
+  type RulingKind,
 } from "../enums";
 import { hasLevel2Heading } from "../markdown/sections";
 import { exportWorld, exportWorldImages, importWorld, type Files } from "../markdown/world";
@@ -39,7 +41,8 @@ import { exportCampaign, exportCampaignImages, importCampaign } from "../markdow
 import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
 import { measureProse, type ScenePace } from "./prose";
-import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type VoiceCard, type VoiceReminder } from "./anchor";
+import { RULE_CHARS, ruleTargets, rulingText, shortId, similarRulings, slippingRules, sortRulings, splitAvoid, type SlippingRule } from "./rulings";
+import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, ruleLine, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type RuleLine, type VoiceCard, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -57,6 +60,7 @@ import type {
   EntityPage,
   NewUpdate,
   Ruling,
+  RulingPatch,
   Scene,
   ScenePatch,
   Section,
@@ -373,7 +377,39 @@ export interface SceneLogged {
   voiceStats: VoiceStats | null;
   /** When a voice audit is due: the prose check numbers over the scenes since the last one. */
   drift: { scenes: number; words: number; tellsPer1k: number; copied: number } | null;
+  /** The voice rules and avoid-list habits the prose check flagged in this scene, with hit counts (SPEC "Prose check"). */
+  ruleHits: (RuleLine & { hits: number })[];
+  /** Rules that keep slipping, counting this scene (SPEC "Repeat slips"). */
+  slipping: SlippingRule[];
+  /** Every active voice rule, so the GM audits the scene against each one (SPEC "Voice check"). */
+  voiceRules: RuleLine[];
+  /** Why the prose check didn't run or may be short; null when it ran on a full scene. */
+  proseNote: string | null;
+  /** log_scene `slips` refs that matched no active ruling. */
+  unknownSlips: string[];
 }
+
+/** What record_ruling and edit_ruling return. */
+export interface RulingRecorded {
+  ruling: Ruling;
+  /** Rulings retired by `replaces`. */
+  retired: Ruling[];
+  /** Active rulings of the same kind with overlapping wording: likely restatements to merge. */
+  similar: Ruling[];
+  /** Active rulings of this kind now, this one included. */
+  active: number;
+}
+
+/** A ruling by full id or a unique id prefix of at least 6 characters (the short id the GM is shown). */
+export function findRuling(all: Ruling[], ref: string): Ruling | null {
+  const k = ref.trim().replace(/^\[|\]$/g, "").replace(/^r:/i, "").toLowerCase();
+  if (k.length < 6) return null;
+  const hits = all.filter((r) => r.id.toLowerCase().startsWith(k));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+/** Narration shorter than this many words looks like part of a scene, not all of it. */
+export const PARTIAL_PROSE_WORDS = 100;
 
 /** A secret someone learned this scene: a secret section of a page (entity + section), or a secret timeline entry. */
 export const SecretLearned = z
@@ -523,7 +559,7 @@ export class RulesEngine {
       storyNow: await this.storyNow(campaign),
       missingVoice: await this.missingVoice(campaign),
       thinCanon: await this.thinCanon(campaign),
-      voice: voiceReminder(anchor, campaign.settings),
+      voice: voiceReminder(anchor, campaign.settings, await this.storage.listRulings(campaign.worldId, campaignId)),
       recap: [...(await this.storage.listChapters(campaignId))].reverse().find((ch) => ch.recapMd.trim()) ?? null,
       passages: await this.passagesFor(campaign),
     });
@@ -544,11 +580,33 @@ export class RulesEngine {
   private async proseCheck(campaign: Campaign, prose: string): Promise<VoiceStats> {
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     const passages = await this.storage.listPassages(campaign.id, { includeRetired: true });
+    const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
     return measureProse(prose, {
       tells: campaign.settings?.tells === "off" ? [] : DEFAULT_TELLS.phrases,
-      avoid: anchor?.avoidList ?? [],
+      avoid: splitAvoid(anchor?.avoidList ?? []).phrases,
       examples: [...(anchor ? [anchor.sampleVerbatim] : []), ...passages.map((x) => x.bodyMd)],
+      targets: ruleTargets(rulings, anchor),
     });
+  }
+
+  /** Rules that keep slipping over the recent checked scenes (SPEC "Repeat slips"). */
+  private async slipping(campaign: Campaign, rulings: Ruling[], anchor: VoiceAnchor | null): Promise<SlippingRule[]> {
+    return slippingRules(await this.checkedScenes(campaign), ruleTargets(rulings, anchor));
+  }
+
+  /** The Before you write block (SPEC "Re-anchoring") for these pages, in facts-to-honor order. */
+  private async closingBlock(campaign: Campaign, entities: EntityContext[], honorOrder: EntityContext[], pcId: string | null, rulings: Ruling[], anchor: VoiceAnchor | null): Promise<BeforeYouWrite> {
+    const here = new Map(entities.map((c) => [c.entity.id, c.entity]));
+    const onPages = sortRulings(rulings, new Set(here.keys())).onPages;
+    return {
+      voice: voiceReminder(anchor, campaign.settings, rulings),
+      passages: anchor ? await this.passagesFor(campaign) : [],
+      voiceCards: voiceCards(entities, pcId, findVoiceSection),
+      facts: factsToHonor(honorOrder),
+      lastProse: await this.lastProse(campaign),
+      slipping: anchor ? await this.slipping(campaign, rulings, anchor) : [],
+      canon: onPages.map((r) => ({ entity: r.entityIds.filter((id) => here.has(id)).map((id) => ({ id, slug: here.get(id)!.slug, name: here.get(id)!.name })), rule: ruleLine(r) })),
+    };
   }
 
   /** Logged scenes with a prose check, oldest first. */
@@ -567,7 +625,7 @@ export class RulesEngine {
 
   /** Prose check totals over the last `n` checked scenes, for the voice audit nudge. */
   private async driftSince(campaign: Campaign, n: number): Promise<SceneLogged["drift"]> {
-    const recent = (await this.checkedScenes(campaign)).slice(-n);
+    const recent = (await this.checkedScenes(campaign)).filter((x) => x.stats.words > 0).slice(-n);
     if (!recent.length) return null;
     const words = recent.reduce((a, x) => a + x.stats.words, 0);
     const hits = recent.reduce((a, x) => a + Math.round((x.stats.tellsPer1k * x.stats.words) / 1000), 0);
@@ -693,7 +751,7 @@ export class RulesEngine {
         missingStoryTime: live.filter((u) => !u.storyTime?.trim()).length,
       },
       voice: anchor ? { scenesSinceAudit: anchor.scenesSinceAudit, every: VOICE_AUDIT_SCENES } : null,
-      drift: await this.checkedScenes(campaign),
+      drift: (await this.checkedScenes(campaign)).filter((x) => x.stats.words > 0),
       checks: standing,
     };
   }
@@ -930,10 +988,11 @@ export class RulesEngine {
       const hits = t.tags.filter((tag) => slugs.has(tag)).map((tag) => slugs.get(tag)!);
       if (hits.length) threads.push({ thread: t, why: `tagged ${hits.join(", ")}` });
     }
+    const sorted = sortRulings(rulings, new Set(entities.map((c) => c.entity.id)));
     return ok({
       scene,
       entities,
-      rulings,
+      rulings: [...sorted.play, ...sorted.canon],
       voiceAnchor: anchor,
       glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
       warnings,
@@ -943,13 +1002,7 @@ export class RulesEngine {
       checks: await presenceChecks(this.storage, campaign, present.value, place, pcId),
       agendas: await this.presentAgendas(campaign, present.value),
       pacing: await this.pacing(campaign, scene, place),
-      beforeYouWrite: {
-        voice: voiceReminder(anchor, campaign.settings),
-        passages: anchor ? await this.passagesFor(campaign) : [],
-        voiceCards: voiceCards(entities, pcId, findVoiceSection),
-        facts: factsToHonor(honorOrder),
-        lastProse: await this.lastProse(campaign),
-      },
+      beforeYouWrite: await this.closingBlock(campaign, entities, honorOrder, pcId, rulings, anchor),
     });
   }
 
@@ -973,16 +1026,8 @@ export class RulesEngine {
       if (e && e.status !== "rejected") entities.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     }
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
-    return ok({
-      scene,
-      beforeYouWrite: {
-        voice: voiceReminder(anchor, campaign.settings),
-        passages: anchor ? await this.passagesFor(campaign) : [],
-        voiceCards: voiceCards(entities, pcId, findVoiceSection),
-        facts: factsToHonor(entities),
-        lastProse: await this.lastProse(campaign),
-      },
-    });
+    const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
+    return ok({ scene, beforeYouWrite: await this.closingBlock(campaign, entities, entities, pcId, rulings, anchor) });
   }
 
   private async presentAgendas(campaign: Campaign, present: Entity[]): Promise<SceneContext["agendas"]> {
@@ -1325,6 +1370,8 @@ export class RulesEngine {
     storyTime?: string;
     /** The scene's narration as posted, for the prose check (SPEC "Prose check"). Counted, never stored. */
     prose?: string;
+    /** Rules the GM's own audit found broken in this scene (short ruling ids); counted toward repeat slips. */
+    slips?: string[];
   }): Promise<Result<SceneLogged>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
@@ -1427,7 +1474,22 @@ export class RulesEngine {
     if (!scene) {
       scene = await this.storage.createScene({ campaignId: campaign.id, chapter: campaign.currentChapter }, AI("log_scene"));
     }
-    const voiceStats = input.prose?.trim() ? await this.proseCheck(campaign, input.prose) : null;
+    const allRulings = await this.storage.listRulings(campaign.worldId, campaign.id);
+    const liveRules = allRulings.filter((r) => r.status === "active");
+    const slipCounts: Record<string, number> = {};
+    const unknownSlips: string[] = [];
+    for (const ref of input.slips ?? []) {
+      const r = findRuling(liveRules, ref);
+      if (r) slipCounts[r.id] = (slipCounts[r.id] ?? 0) + 1;
+      else unknownSlips.push(ref);
+    }
+    const checked = input.prose?.trim() ? await this.proseCheck(campaign, input.prose) : null;
+    const hasSlips = Object.keys(slipCounts).length > 0;
+    const voiceStats: VoiceStats | null = checked
+      ? { ...checked, ...(hasSlips && { slips: slipCounts }) }
+      : hasSlips
+        ? { words: 0, tells: {}, avoid: {}, copied: [], repeatedOpenings: 0, dashesPer1k: 0, tellsPer1k: 0, slips: slipCounts }
+        : null;
     scene = await this.storage.updateScene(
       scene.id,
       {
@@ -1535,7 +1597,36 @@ export class RulesEngine {
     const castContexts: EntityContext[] = [];
     for (const e of present.value) if (e.type === "character" && e.id !== pcId) castContexts.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     const cards = voiceCards(castContexts, pcId, findVoiceSection);
-    return ok({ scene, results, threads: touched, pcSheet, secretsLearned, factsLearned, historyLearned, voiceAuditDue, checks, voice: voiceReminder(anchor, campaign.settings), voiceCards: cards, voiceStats, drift: voiceAuditDue ? await this.driftSince(campaign, VOICE_AUDIT_SCENES) : null });
+    const targets = ruleTargets(allRulings, anchor);
+    const ruleHits = checked?.rules ? targets.filter((t) => checked.rules![t.key]).map((t) => ({ ref: t.key.startsWith("avoid:") ? null : shortId(t.key), text: t.text, hits: checked.rules![t.key]! })) : [];
+    const words = checked?.words ?? 0;
+    const proseNote = !anchor
+      ? null
+      : !input.prose?.trim()
+        ? "No prose was passed, so the prose check didn't run. Pass the scene's whole narration, every reply word for word, in prose."
+        : words < PARTIAL_PROSE_WORDS
+          ? `The prose passed is only ${words} words. If the scene ran longer, pass every reply of it word for word next time; the check only sees what it gets.`
+          : null;
+    return ok({
+      scene,
+      results,
+      threads: touched,
+      pcSheet,
+      secretsLearned,
+      factsLearned,
+      historyLearned,
+      voiceAuditDue,
+      checks,
+      voice: voiceReminder(anchor, campaign.settings, allRulings),
+      voiceCards: cards,
+      voiceStats,
+      drift: voiceAuditDue ? await this.driftSince(campaign, VOICE_AUDIT_SCENES) : null,
+      ruleHits,
+      slipping: anchor ? slippingRules(await this.checkedScenes(campaign), targets) : [],
+      voiceRules: liveRules.filter((r) => r.kind === "voice").map(ruleLine),
+      proseNote,
+      unknownSlips,
+    });
   }
 
   /** Validates one AI update against every rule and works out its stored status. Writes nothing. */
@@ -1736,20 +1827,132 @@ export class RulesEngine {
     return ok({ campaign: updated, pcSheet });
   }
 
-  async recordRuling(input: { sessionId: string; text: string; kind?: "canon" | "voice" | "character_inner_life" }): Promise<Result<Ruling>> {
+  async recordRuling(input: {
+    sessionId: string;
+    text: string;
+    kind?: RulingKind;
+    /** The rule as the GM will apply it, short and imperative. */
+    rule?: string;
+    /** Rulings this one restates or overrides (short ids); they are retired. */
+    replaces?: string[];
+    /** Pages the ruling is about. */
+    about?: string[];
+    watch?: string[];
+    patterns?: ProsePattern[];
+  }): Promise<Result<RulingRecorded>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
     if (!input.text.trim()) return refuse("invalid", "A ruling needs the user's words.");
     const kind = input.kind ?? "canon";
-    const anchor = kind === "voice" ? await this.storage.getVoiceAnchor(campaign.id) : null;
-    if (kind === "voice" && !anchor) return refuse("not_found", "This campaign has no voice anchor yet. Call set_voice_anchor during intake first.");
+    if (kind === "voice" && !(await this.storage.getVoiceAnchor(campaign.id))) return refuse("not_found", "This campaign has no voice anchor yet. Call set_voice_anchor during intake first.");
+    const fields = await this.rulingFields(campaign, input);
+    if (!fields.ok) return fields;
+    const all = await this.storage.listRulings(campaign.worldId, campaign.id);
+    const replaced = await this.findRulings(all, input.replaces ?? []);
+    if (!replaced.ok) return replaced;
     const ruling = await this.storage.createRuling(
-      { worldId: campaign.worldId, campaignId: campaign.id, text: input.text, origin: "in_play" },
+      { worldId: campaign.worldId, campaignId: campaign.id, text: input.text, origin: "in_play", kind, ...fields.value },
       AI(`record_ruling (${kind})`),
     );
+    // The anchor keeps the words of every voice ruling, as before; what the GM is shown comes from the rulings table.
+    const anchor = kind === "voice" ? await this.storage.getVoiceAnchor(campaign.id) : null;
     if (anchor) await this.storage.setVoiceAnchor({ ...anchor, voiceRulings: [...anchor.voiceRulings, input.text] }, AI("record_ruling (voice)"));
-    return ok(ruling);
+    const retired: Ruling[] = [];
+    for (const r of replaced.value) retired.push(await this.storage.updateRuling(r.id, { status: "retired", replacedById: ruling.id }, AI(`record_ruling: replaced by ${shortId(ruling.id)}`)));
+    const skip = new Set([ruling.id, ...retired.map((r) => r.id)]);
+    return ok({ ruling, retired, similar: similarRulings(rulingText(ruling), kind, all, skip), active: all.filter((r) => r.status === "active" && r.kind === kind && !skip.has(r.id)).length + 1 });
+  }
+
+  /**
+   * Changes a ruling at the user's request (MCP `edit_ruling`, SPEC "Rulings"): rewords its rule, moves it to another
+   * kind or page, sets what the prose check watches for, retires it or brings it back, or merges others into it
+   * (`replaces`). The user's own words (`text`) never change.
+   */
+  async editRuling(input: {
+    sessionId: string;
+    ruling: string;
+    rule?: string;
+    kind?: RulingKind;
+    about?: string[];
+    watch?: string[];
+    patterns?: ProsePattern[];
+    retire?: boolean;
+    replaces?: string[];
+  }): Promise<Result<RulingRecorded>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const all = await this.storage.listRulings(campaign.worldId, campaign.id);
+    const target = findRuling(all, input.ruling);
+    if (!target) return refuse("not_found", `No ruling ${input.ruling}. Use the short id shown in brackets beside each ruling.`);
+    if (input.kind === "voice" && !(await this.storage.getVoiceAnchor(campaign.id))) return refuse("not_found", "This campaign has no voice anchor yet.");
+    const fields = await this.rulingFields(campaign, input);
+    if (!fields.ok) return fields;
+    const replaced = await this.findRulings(all, (input.replaces ?? []).filter((x) => findRuling(all, x)?.id !== target.id));
+    if (!replaced.ok) return replaced;
+    const patch: RulingPatch = { ...fields.value, ...(input.kind && { kind: input.kind }) };
+    if (input.retire !== undefined) patch.status = input.retire ? "retired" : "active";
+    if (input.retire === false) patch.replacedById = null;
+    const ruling = Object.keys(patch).length ? await this.storage.updateRuling(target.id, patch, AI(`edit_ruling${input.retire === true ? " (retired)" : input.retire === false ? " (brought back)" : ""}`)) : target;
+    const retired: Ruling[] = [];
+    for (const r of replaced.value) retired.push(await this.storage.updateRuling(r.id, { status: "retired", replacedById: ruling.id }, AI(`edit_ruling: merged into ${shortId(ruling.id)}`)));
+    const skip = new Set([ruling.id, ...retired.map((r) => r.id)]);
+    return ok({ ruling, retired, similar: ruling.status === "active" ? similarRulings(rulingText(ruling), ruling.kind, all, skip) : [], active: all.filter((r) => r.status === "active" && r.kind === ruling.kind && !skip.has(r.id)).length + (ruling.status === "active" ? 1 : 0) });
+  }
+
+  /** The web app's ruling edits: reword the rule, change its kind, retire it or bring it back. */
+  async userEditRuling(input: { campaignId: string; rulingId: string; rule?: string; kind?: RulingKind; retire?: boolean }): Promise<Result<Ruling>> {
+    const campaign = await this.storage.getCampaign(input.campaignId);
+    if (!campaign) return refuse("not_found", `No campaign ${input.campaignId}.`);
+    const r = await this.storage.getRuling(input.rulingId);
+    if (!r || r.worldId !== campaign.worldId || (r.campaignId && r.campaignId !== campaign.id)) return refuse("not_found", `No ruling ${input.rulingId} in this campaign.`);
+    const patch: RulingPatch = {};
+    if (input.rule !== undefined) {
+      const rule = input.rule.trim();
+      if (rule.length > RULE_CHARS) return refuse("invalid", `Keep a rule to ${RULE_CHARS} characters.`);
+      if ((rule || null) !== r.rule && rule !== rulingText(r)) patch.rule = rule || null;
+    }
+    if (input.kind && input.kind !== r.kind) patch.kind = input.kind;
+    if (input.retire !== undefined && (input.retire ? "retired" : "active") !== r.status) {
+      patch.status = input.retire ? "retired" : "active";
+      if (!input.retire) patch.replacedById = null;
+    }
+    if (!Object.keys(patch).length) return ok(r);
+    const what = patch.status === "retired" ? "retired" : patch.status === "active" ? "brought back" : "edited";
+    return ok(await this.storage.updateRuling(r.id, patch, { author: "user", reason: `ruling ${what}` }));
+  }
+
+  /** record_ruling and edit_ruling's optional fields, checked: rule length, pages resolved. */
+  private async rulingFields(campaign: Campaign, input: { rule?: string; about?: string[]; watch?: string[]; patterns?: ProsePattern[] }): Promise<Result<RulingPatch>> {
+    const out: RulingPatch = {};
+    if (input.rule !== undefined) {
+      const rule = input.rule.trim();
+      if (rule.length > RULE_CHARS) return refuse("invalid", `Keep a rule to ${RULE_CHARS} characters: one plain instruction. The user's words go in text.`);
+      if (/^## /m.test(rule)) return refuse("invalid", "A rule can't contain a level-2 heading.");
+      out.rule = rule || null;
+    }
+    if (input.about !== undefined) {
+      const pages = await this.resolveAll(campaign, input.about);
+      if (!pages.ok) return pages;
+      out.entityIds = pages.value.map((e) => e.id);
+    }
+    if (input.watch !== undefined) out.watch = input.watch;
+    if (input.patterns !== undefined) {
+      for (const p of input.patterns) if (!ProsePattern.safeParse(p).success) return refuse("invalid", `Unknown pattern ${p}. Use one of ${ProsePattern.options.join(", ")}.`);
+      out.patterns = input.patterns;
+    }
+    return ok(out);
+  }
+
+  private async findRulings(all: Ruling[], refs: string[]): Promise<Result<Ruling[]>> {
+    const out: Ruling[] = [];
+    for (const ref of refs) {
+      const r = findRuling(all, ref);
+      if (!r) return refuse("not_found", `No ruling ${ref} to replace. Use the short id shown in brackets beside each ruling.`);
+      if (r.status === "active" && !out.includes(r)) out.push(r);
+    }
+    return ok(out);
   }
 
   // ================= setup and worldbuilding =================
@@ -2650,6 +2853,11 @@ export class RulesEngine {
       case "voice_passage": {
         const p = state as unknown as VoicePassage;
         return ok(await this.storage.updatePassage(v.objectId, { bodyMd: p.bodyMd, pinned: p.pinned, retired: p.retired }, meta));
+      }
+      case "ruling": {
+        const r = state as unknown as Ruling;
+        if (!("status" in r)) return refuse("invalid", "That version predates ruling edits; there is nothing to restore.");
+        return ok(await this.storage.updateRuling(v.objectId, { kind: r.kind, rule: r.rule, status: r.status, replacedById: r.replacedById, entityIds: r.entityIds, watch: r.watch, patterns: r.patterns }, meta));
       }
       default:
         return refuse("invalid", `Restoring a ${v.objectType} isn't supported.`);

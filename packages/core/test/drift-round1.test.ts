@@ -16,7 +16,7 @@ async function game() {
   await engine.createEntity({ worldId: base.world.id, type: "character", name: "Hesse", source: "invention", summary: "A sellsword.", sections: [{ key: "voice", heading: "Voice", body: "Short sentences. Calls him little brother." }] });
   await engine.createEntity({ worldId: base.world.id, type: "character", name: "Tamsin", source: "invention", summary: "A clerk.", sections: [{ key: "voice", heading: "Voice", body: "Never answers a question directly." }] });
   await engine.updateCampaign({ sessionId, pcSheet: { name: "Marro" } });
-  await engine.setVoiceAnchor({ campaignId: campaign.id, sample: "Rain on the wall.\nThen nothing.", profile: "Clipped.", interiorLevel: "deep", avoidList: ["Triplets", "The weight of"] });
+  await engine.setVoiceAnchor({ campaignId: campaign.id, sample: "Rain on the wall.\nThen nothing.", profile: "Clipped.", interiorLevel: "deep", avoidList: ["Iron will", "The weight of", "Triplet lists"] });
   const log = async (summary: string, present: string[], rest: Partial<Parameters<RulesEngine["logScene"]>[0]> = {}) => {
     const r = await engine.logScene({ sessionId, summary, present, updates: [], ...rest });
     if (!r.ok) throw new Error(r.refusal.message);
@@ -37,18 +37,18 @@ describe("Before you write: voice", () => {
     const g = await game();
     const b = (await g.context(["Marro", "Hesse"])).beforeYouWrite;
     expect(b.voice!.sample).toBe("Rain on the wall.\nThen nothing.");
-    expect(b.voice!.avoid.slice(0, 2)).toEqual(["Triplets", "The weight of"]);
+    expect(b.voice!.avoid.slice(0, 2)).toEqual(["Iron will", "The weight of"]);
     expect(b.voice!.avoid.filter((p) => p.toLowerCase() === "the weight of")).toHaveLength(1);
     expect(b.voice!.avoid).toContain("a testament to");
-    expect(b.voice!.habits).toEqual([...DEFAULT_TELLS.habits]);
+    expect(b.voice!.habits).toEqual(["Triplet lists", ...DEFAULT_TELLS.habits]);
   });
 
   it("leaves the built-in tells out when the campaign's tells setting is off", async () => {
     const g = await game();
     await g.engine.updateCampaign({ sessionId: g.sessionId, settings: { tells: "off" } });
     const b = (await g.context(["Marro"])).beforeYouWrite;
-    expect(b.voice!.avoid).toEqual(["Triplets", "The weight of"]);
-    expect(b.voice!.habits).toEqual([]);
+    expect(b.voice!.avoid).toEqual(["Iron will", "The weight of"]);
+    expect(b.voice!.habits).toEqual(["Triplet lists"]);
   });
 
   it("has no voice when the campaign has no anchor yet", async () => {

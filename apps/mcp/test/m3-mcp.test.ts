@@ -37,6 +37,7 @@ const SPEC_TOOLS = [
   "log_scene",
   "close_chapter",
   "record_ruling",
+  "edit_ruling",
   "update_campaign",
   "update_world",
   "gm_read",
@@ -85,7 +86,7 @@ async function playthrough() {
 }
 
 describe("M3: the server exposes every tool in the spec", () => {
-  it("lists all 25 tools in the spec (update_campaign, update_world, who_knows, amend_log and save_passage included), each with a description and a JSON schema generated from Zod", async () => {
+  it("lists all 26 tools in the spec (update_campaign, update_world, who_knows, amend_log, save_passage and edit_ruling included), each with a description and a JSON schema generated from Zod", async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...SPEC_TOOLS].sort());
