@@ -19,7 +19,10 @@ import {
   RecapStatus,
   type VoiceStats,
   Role,
+  type ProsePattern,
+  RulingKind,
   RulingOrigin,
+  RulingStatus,
   Severity,
   Source,
   SubjectType,
@@ -179,6 +182,16 @@ export const rulings = pgTable("rulings", {
   text: text("text").notNull(),
   origin: text("origin", { enum: values(RulingOrigin) }).notNull(),
   createdAt: text("created_at").notNull().default(now()),
+  kind: text("kind", { enum: values(RulingKind) }).notNull().default("canon"),
+  /** The rule as the GM applies it, short and imperative; null shows the user's words. */
+  rule: text("rule"),
+  status: text("status", { enum: values(RulingStatus) }).notNull().default("active"),
+  replacedById: text("replaced_by_id"),
+  /** Pages the ruling is about: it shows with them instead of in the general list. */
+  entityIds: json<string[]>("entity_ids").notNull().default(sql`'[]'::jsonb`),
+  /** Phrases the prose check counts against this rule. */
+  watch: json<string[]>("watch").notNull().default(sql`'[]'::jsonb`),
+  patterns: json<ProsePattern[]>("patterns").notNull().default(sql`'[]'::jsonb`),
 });
 
 export const threads = pgTable("threads", {

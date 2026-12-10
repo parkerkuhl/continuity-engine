@@ -47,7 +47,7 @@ describe("Before you write in get_context", () => {
     expect(closing).toContain("### Draft check");
     expect(closing).toContain("No two characters share a joke");
     expect(closing).toContain("> Rain on the wall.");
-    expect(closing).toContain("Avoid these phrases: triplets; a testament to");
+    expect(closing).toContain("Avoid these phrases: a testament to");
     expect(closing).toContain("- **Ana:** Says 'aye'. Never swears.");
     expect(closing).not.toContain("Talks in prices.");
     expect(closing).toContain("### Facts to honor\n- Ana: Ana's leg is broken.");
@@ -91,7 +91,7 @@ describe("voice on log_scene and open_campaign", () => {
     expect(voice).toBeGreaterThan(text.indexOf("## Pinned: load guide"));
     expect(voice).toBeGreaterThan(text.indexOf("Scene 1: The first scene."));
     expect(text.slice(voice)).toContain("Clipped.");
-    expect(text.slice(voice)).toContain("Avoid these phrases: triplets; a testament to");
+    expect(text.slice(voice)).toContain("Avoid these phrases: a testament to");
   });
 });
 

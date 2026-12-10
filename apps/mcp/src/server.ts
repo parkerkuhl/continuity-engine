@@ -553,7 +553,11 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           .string()
           .max(60000)
           .optional()
-          .describe("the scene's narration word for word as you posted it (your replies only), for the prose check: the server counts stock phrases, avoid-list phrases and wording copied from the sample or favorites, and stores only the counts"),
+          .describe("the scene's whole narration, every reply of it word for word as you posted it (your replies only), for the prose check: the server counts stock phrases, avoid-list phrases, prose patterns, hits against each voice rule and wording copied from the sample or favorites, and stores only the counts"),
+        slips: z
+          .array(z.string())
+          .default([])
+          .describe("short ids of the voice rules your own audit of this scene found broken (one entry per broken rule); counted so rules that keep slipping come back first in the next Before you write block"),
         next: z
           .object({ present: z.array(z.string()), place: z.string().optional(), threads: z.array(z.string()).default([]) })
           .optional()
@@ -575,6 +579,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           secretsLearned: a.secrets_learned,
           ...(a.story_time && { storyTime: a.story_time }),
           ...(a.prose && { prose: a.prose }),
+          ...(a.slips.length && { slips: a.slips }),
         });
         if (!r.ok) return refused(r.refusal);
         let text = md.renderLogged(r.value, { reanchor: !a.next });
@@ -672,20 +677,61 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       })(),
   );
 
+  const rulingKind = z.enum(["canon", "voice", "character_inner_life", "play"]);
+  const prosePattern = z.enum(["not_x_but_y", "simile_rider", "list_of_three", "one_line_paragraphs", "same_openings", "question_ending", "tidy_ending"]);
+  const rulingFields = {
+    rule: z.string().max(400).optional().describe("the rule as you will apply it: one short, plain instruction (e.g. \"End scenes on an action or an interruption, not a tidy image.\"). This is what you are shown from now on"),
+    about: z.array(z.string()).optional().describe("pages the ruling is about (slug, name or alias): it then shows with those pages in get_context instead of in the general list"),
+    watch: z.array(z.string()).optional().describe("literal words or phrases the prose check should count against this rule (e.g. [\"bread\", \"flour\"] for a rule to use bread rarely)"),
+    patterns: z.array(prosePattern).optional().describe("prose patterns the prose check should count against this rule, on top of those its wording implies"),
+  };
+
   server.registerTool(
     "record_ruling",
     {
       title: "Record ruling",
-      description: "Call when the user makes a ruling in play. Store their words verbatim; rulings take top precedence.",
-      inputSchema: { campaign_id: campaignId, text: z.string().min(1).describe("the user's exact words"), kind: z.enum(["canon", "voice", "character_inner_life"]).default("canon") },
+      description:
+        "Call when the user makes a ruling in play. Store their words verbatim in text and the rule you will follow in rule. If it restates or overrides an earlier ruling, pass that ruling's short id in replaces so the old one is retired. Rulings take top precedence.",
+      inputSchema: {
+        campaign_id: campaignId,
+        text: z.string().min(1).describe("the user's exact words"),
+        kind: rulingKind.default("canon").describe("canon (story facts), voice (how narration and dialogue read), character_inner_life, or play (how the table runs: dice, checks, OOC habits)"),
+        ...rulingFields,
+        replaces: z.array(z.string()).optional().describe("short ids (in brackets beside each ruling) of rulings this one restates or overrides; they are retired"),
+      },
     },
     (a) =>
       guard(async () => {
         const s = await session(a.campaign_id);
         if (!s.ok) return refused(s.refusal);
-        const r = await engine.recordRuling({ sessionId: s.value, text: a.text, kind: a.kind });
+        const r = await engine.recordRuling({ sessionId: s.value, text: a.text, kind: a.kind, rule: a.rule, replaces: a.replaces, about: a.about, watch: a.watch, patterns: a.patterns });
         if (!r.ok) return refused(r.refusal);
-        return reply(md.renderRuling(r.value), { ruling_id: r.value.id, status: "confirmed" });
+        return reply(md.renderRuling(r.value), { ruling_id: r.value.ruling.id, status: "confirmed" });
+      })(),
+  );
+
+  server.registerTool(
+    "edit_ruling",
+    {
+      title: "Edit ruling",
+      description:
+        "Only when the user asks (or agrees to your offer): reword a ruling's rule, change its kind or pages, set what the prose check watches for, retire it or bring it back, or merge other rulings into it with replaces. The user's words never change.",
+      inputSchema: {
+        campaign_id: campaignId,
+        ruling: z.string().min(6).describe("the ruling's short id, as shown in brackets"),
+        kind: rulingKind.optional(),
+        ...rulingFields,
+        retire: z.boolean().optional().describe("true retires it (no longer shown); false brings it back"),
+        replaces: z.array(z.string()).optional().describe("short ids of rulings to merge into this one; they are retired"),
+      },
+    },
+    (a) =>
+      guard(async () => {
+        const s = await session(a.campaign_id);
+        if (!s.ok) return refused(s.refusal);
+        const r = await engine.editRuling({ sessionId: s.value, ruling: a.ruling, kind: a.kind, rule: a.rule, about: a.about, watch: a.watch, patterns: a.patterns, retire: a.retire, replaces: a.replaces });
+        if (!r.ok) return refused(r.refusal);
+        return reply(md.renderRuling(r.value), { ruling_id: r.value.ruling.id, status: r.value.ruling.status });
       })(),
   );
 

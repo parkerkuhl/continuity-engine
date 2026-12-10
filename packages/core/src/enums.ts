@@ -26,6 +26,12 @@ export const Author = z.enum(["ai", "user"]);
 export const EditKind = z.enum(["retcon", "forward"]);
 export const KnowledgeTarget = z.enum(["update", "section", "timeline_entry", "fact"]);
 export const RulingOrigin = z.enum(["in_play", "user_edit"]);
+/** What a ruling governs (SPEC "Rulings"): story canon, the narration voice, the PC's inner life, or how the table plays. */
+export const RulingKind = z.enum(["canon", "voice", "character_inner_life", "play"]);
+/** A retired ruling stays stored (and in history) but is no longer shown to the GM. */
+export const RulingStatus = z.enum(["active", "retired"]);
+/** Prose patterns the prose check detects (SPEC "Prose check"); a ruling or an avoid-list habit can point at them. */
+export const ProsePattern = z.enum(["not_x_but_y", "simile_rider", "list_of_three", "one_line_paragraphs", "same_openings", "question_ending", "tidy_ending"]);
 export const ThreadState = z.enum(["open", "resolved"]);
 export const GmNoteKind = z.enum(["design", "clock", "twist", "ending", "setup", "motif", "agenda"]);
 export const ObjectType = z.enum([
@@ -106,6 +112,12 @@ export const VoiceStats = z.object({
   dashesPer1k: z.number().min(0),
   /** Tell and avoid-list hits per 1,000 words. */
   tellsPer1k: z.number().min(0),
+  /** Prose pattern hits, pattern -> count (added with ruling checks; older scenes have none). */
+  patterns: z.record(z.string(), z.number().int().min(1)).optional(),
+  /** Hits per active rule found by the server: ruling id (or `avoid:<habit>`) -> count, from its watch phrases and patterns. */
+  rules: z.record(z.string(), z.number().int().min(1)).optional(),
+  /** Slips the GM reported in log_scene `slips` after auditing the scene: ruling id -> count. */
+  slips: z.record(z.string(), z.number().int().min(1)).optional(),
 });
 export type VoiceStats = z.infer<typeof VoiceStats>;
 
@@ -133,6 +145,9 @@ export type Severity = z.infer<typeof Severity>;
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
 export type PageStatus = z.infer<typeof PageStatus>;
 export type RulingOrigin = z.infer<typeof RulingOrigin>;
+export type RulingKind = z.infer<typeof RulingKind>;
+export type RulingStatus = z.infer<typeof RulingStatus>;
+export type ProsePattern = z.infer<typeof ProsePattern>;
 
 /**
  * Quick facts (SPEC "Quick facts"): a few structured fields per page type. `page` fields store a page id;

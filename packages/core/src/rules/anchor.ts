@@ -3,9 +3,10 @@
  * and the facts to honor sit where the model attends most, instead of in the middle of a long reply.
  */
 import type { CampaignSettings } from "../enums";
-import type { Entity, Update, VoiceAnchor, VoicePassage } from "../storage/types";
+import type { Entity, Ruling, Update, VoiceAnchor, VoicePassage } from "../storage/types";
 import type { EntityContext } from "./precedence";
 import type { ScenePace } from "./prose";
+import { rulingText, shortId, splitAvoid, type SlippingRule } from "./rulings";
 import tells from "./tells.json";
 
 /** Built-in default-voice tells: literal phrases (counted by the drift measure) and habits (described only). */
@@ -38,12 +39,21 @@ export interface VoiceCard {
 export interface VoiceReminder {
   sample: string;
   interiorLevel: string;
-  voiceRulings: string[];
-  /** The anchor's avoid list, then the built-in tell phrases unless the campaign's `tells` setting is off. */
+  /** Active voice rulings as rules (retired and replaced ones left out), oldest first. */
+  voiceRulings: RuleLine[];
+  /** The anchor's avoid-list phrases, then the built-in tell phrases unless the campaign's `tells` setting is off. */
   avoid: string[];
-  /** Built-in habits to avoid (empty when `tells` is off). */
+  /** The anchor's avoid-list habits (entries that describe a habit), then the built-in habits unless `tells` is off. */
   habits: string[];
 }
+
+/** A ruling as the GM sees it: its short id (null for an old anchor-only voice ruling) and the rule. */
+export interface RuleLine {
+  ref: string | null;
+  text: string;
+}
+
+export const ruleLine = (r: Ruling): RuleLine => ({ ref: shortId(r.id), text: rulingText(r) });
 
 /** A favorite passage as the closing block shows it. */
 export interface PassageExample {
@@ -60,6 +70,10 @@ export interface BeforeYouWrite {
   lastProse: ScenePace | null;
   voiceCards: VoiceCard[];
   facts: FactToHonor[];
+  /** Rules that keep slipping in recent scenes (SPEC "Repeat slips"), first in the block. */
+  slipping: SlippingRule[];
+  /** Active canon rulings about a page in this scene, shown with the facts to honor. */
+  canon: { entity: FactToHonor["entity"][]; rule: RuleLine }[];
 }
 
 const ref = (e: Entity): FactToHonor["entity"] => ({ id: e.id, slug: e.slug, name: e.name });
@@ -72,23 +86,29 @@ export function clip(text: string, max = FACT_CHARS): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max * 0.6)).replace(/[\s,;:.-]+$/, "")}…`;
 }
 
-export function voiceReminder(anchor: VoiceAnchor | null, settings: CampaignSettings | null | undefined): VoiceReminder | null {
+export function voiceReminder(anchor: VoiceAnchor | null, settings: CampaignSettings | null | undefined, rulings: Ruling[] = []): VoiceReminder | null {
   if (!anchor) return null;
   const builtIn = settings?.tells === "off" ? [] : DEFAULT_TELLS.phrases;
+  const own = splitAvoid(anchor.avoidList);
   const seen = new Set<string>();
   const avoid: string[] = [];
-  for (const p of [...anchor.avoidList, ...builtIn]) {
+  for (const p of [...own.phrases, ...builtIn]) {
     const k = p.trim().toLowerCase();
     if (!k || seen.has(k)) continue;
     seen.add(k);
     avoid.push(p.trim());
   }
+  // Voice rulings come from the rulings table, so a retired or replaced one drops out. An anchor entry with no
+  // ruling row behind it (written before rulings had kinds) is still shown.
+  const voice = rulings.filter((r) => r.kind === "voice");
+  const stored = new Set(rulings.map((r) => r.text.trim()));
+  const legacy = anchor.voiceRulings.filter((t) => !stored.has(t.trim())).map((text) => ({ ref: null, text }));
   return {
     sample: anchor.sampleVerbatim,
     interiorLevel: anchor.interiorLevel,
-    voiceRulings: anchor.voiceRulings,
+    voiceRulings: [...legacy, ...voice.filter((r) => r.status === "active").map(ruleLine)],
     avoid,
-    habits: settings?.tells === "off" ? [] : [...DEFAULT_TELLS.habits],
+    habits: [...own.habits, ...(settings?.tells === "off" ? [] : DEFAULT_TELLS.habits)],
   };
 }
 

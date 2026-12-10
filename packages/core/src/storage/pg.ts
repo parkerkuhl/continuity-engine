@@ -46,7 +46,9 @@ import {
   type TimelineEntryPatch,
   type NewTimelineEntry,
   type VoiceAnchor,
+  type NewRuling,
   type Ruling,
+  type RulingPatch,
   type Scene,
   type ScenePatch,
   type Session,
@@ -72,6 +74,7 @@ import {
   type WorldPatch,
   type WriteMeta,
 } from "./types";
+import { rulingPatch } from "./ruling-fields";
 
 type Tx = Parameters<Parameters<PgDb["transaction"]>[0]>[0];
 type Q = Tx | PgDb;
@@ -417,10 +420,7 @@ export class PgStorage implements Storage {
     return rows.map((r) => r.id);
   }
 
-  async createRuling(
-    input: { worldId: string; campaignId?: string | null; text: string; origin: Ruling["origin"] },
-    meta: WriteMeta,
-  ): Promise<Ruling> {
+  async createRuling(input: NewRuling, meta: WriteMeta): Promise<Ruling> {
     if (!input.text.trim()) throw new StorageError("invalid", "ruling text is required");
     const ruling: Ruling = {
       id: randomUUID(),
@@ -428,13 +428,36 @@ export class PgStorage implements Storage {
       campaignId: input.campaignId ?? null,
       text: input.text,
       origin: check(RulingOrigin, input.origin, "origin"),
-      createdAt: this.stamp(),
+      createdAt: input.createdAt ?? this.stamp(),
+      kind: "canon",
+      rule: null,
+      status: "active",
+      replacedById: null,
+      entityIds: [],
+      watch: [],
+      patterns: [],
+      ...rulingPatch(input),
     };
     return this.write("ruling", meta, async (tx) => {
       await this.requireWorld(tx, input.worldId);
       if (ruling.campaignId) await this.requireCampaign(tx, ruling.campaignId);
       await tx.insert(s.rulings).values(ruling);
       return { result: ruling, objectId: ruling.id, before: null, after: ruling };
+    });
+  }
+
+  async getRuling(id: string): Promise<Ruling | null> {
+    return (await this.db.select().from(s.rulings).where(eq(s.rulings.id, id)).limit(1).then(first)) ?? null;
+  }
+
+  async updateRuling(id: string, patch: RulingPatch, meta: WriteMeta): Promise<Ruling> {
+    const clean = rulingPatch(patch);
+    return this.write("ruling", meta, async (tx) => {
+      const before = await tx.select().from(s.rulings).where(eq(s.rulings.id, id)).limit(1).then(first);
+      if (!before) throw new StorageError("not_found", `ruling ${id} not found`);
+      const after: Ruling = { ...before, ...clean };
+      await tx.update(s.rulings).set(clean).where(eq(s.rulings.id, id));
+      return { result: after, objectId: id, before, after };
     });
   }
 
