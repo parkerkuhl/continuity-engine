@@ -2450,7 +2450,8 @@ export class RulesEngine {
 
   /**
    * A user edit to a section. Changing what a section says needs an edit kind (retcon or forward).
-   * The section is then locked against AI writes.
+   * The section is then locked against AI writes. `locked` alone locks or unlocks a section without
+   * changing it (the web app's Lock / Unlock toggle); with a body it overrides the lock an edit sets.
    */
   async userEditSection(input: {
     entityId: string;
@@ -2463,6 +2464,8 @@ export class RulesEngine {
     reason?: string;
     /** The body the user started editing from. If the stored body differs, someone (the GM) changed it meanwhile: refused as `stale`. */
     expectedBody?: string;
+    /** Lock (true) or unlock (false) the section against GM writes. */
+    locked?: boolean;
   }): Promise<Result<Section>> {
     const entity = await this.storage.getEntity(input.entityId);
     if (!entity) return refuse("not_found", `No entity ${input.entityId}.`);
@@ -2471,8 +2474,12 @@ export class RulesEngine {
       return refuse("edit_kind_required", "Choose whether this edit is a retcon (always true) or a change from now on (forward).");
     }
     if (input.body !== undefined && hasLevel2Heading(input.body)) return refuse("invalid", "Use ### or deeper inside a section, not ##.");
-    const meta: WriteMeta = { author: "user", editKind: input.editKind ?? null, reason: input.reason ?? null };
+    const lockOnly = input.locked !== undefined && !factChange && !input.visibility;
+    const reason = input.reason ?? (lockOnly ? (input.locked ? "section locked" : "section unlocked") : null);
+    const meta: WriteMeta = { author: "user", editKind: input.editKind ?? null, reason };
     const existing = await this.findSection(entity.id, input.key, input.campaignId ?? null);
+    if (lockOnly && !existing) return refuse("not_found", `${entity.slug} has no section "${input.key}" in this layer.`);
+    if (lockOnly && existing!.lockedByUser === input.locked) return ok(existing!);
     if (input.expectedBody !== undefined && !sameText(existing?.bodyMd ?? "", input.expectedBody)) {
       return refuse("stale", "The GM changed this section while you were editing. Compare the two versions and choose which to keep.");
     }
@@ -2485,6 +2492,7 @@ export class RulesEngine {
             ...(input.body !== undefined && { bodyMd: input.body }),
             ...(input.visibility && { visibility: input.visibility }),
             ...(factChange && { lockedByUser: true }),
+            ...(input.locked !== undefined && { lockedByUser: input.locked }),
           },
           meta,
         ),
@@ -2500,7 +2508,7 @@ export class RulesEngine {
           heading: input.heading,
           bodyMd: input.body ?? "",
           visibility: input.visibility ?? "public",
-          lockedByUser: true,
+          lockedByUser: input.locked ?? true,
         },
         meta,
       ),

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { findToPcSection, findVoiceSection, toPcLabel, type Provenance, type Scope, type Version } from "@continuity/core";
 import { redirect } from "next/navigation";
-import { addSection, approvePage, editAliases, editSection, editSummary, markCanon, rejectPage, restoreVersion } from "@/app/actions";
+import { addSection, approvePage, setSectionLock, editAliases, editSection, editSummary, markCanon, rejectPage, restoreVersion } from "@/app/actions";
 import { ago, sceneLabel } from "@/lib/format";
 import { app, basePath, pageChanges, pageLinks } from "@/lib/server";
 import { ActionForm } from "./action-form";
@@ -58,10 +58,31 @@ function ProvenanceLine({ p, locked, unreviewed, history }: { p: Provenance | nu
   );
 }
 
+/** Lock or unlock a section against GM writes. Saves at once; the change is in History and can be toggled back. */
+function LockToggle({ hidden, locked, heading }: { hidden: Record<string, string>; locked: boolean; heading: string }) {
+  return (
+    <form action={setSectionLock}>
+      {Object.entries(hidden).map(([k, v]) => (
+        <input key={k} type="hidden" name={k} value={v} />
+      ))}
+      <input type="hidden" name="locked" value={locked ? "false" : "true"} />
+      <button
+        className="btn-ghost whitespace-nowrap text-muted"
+        aria-label={`${locked ? "Unlock" : "Lock"} ${heading}`}
+        title={locked ? "Let the GM edit this section again" : "Stop the GM from editing this section"}
+      >
+        {locked ? "Unlock" : "Lock"}
+      </button>
+    </form>
+  );
+}
+
 /** "edited the Wants section", "created the page", "restored an earlier version of the Wants section". */
 function historyLine(v: Version & { label: string }) {
   const what = v.label === "Page" ? "the page" : `the ${v.label.replace(/^Section "(.*)"$/, "$1")} section`;
   if (v.reason?.startsWith("restored version")) return `restored an earlier version of ${what}`;
+  if (v.reason === "section unlocked") return `unlocked ${what}`;
+  if (v.reason === "section locked") return `locked ${what}`;
   if (v.before === null) return `created ${what}`;
   return `edited ${what}`;
 }
@@ -216,6 +237,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
               </span>
             )}
             <VisibilityButton hidden={{ entityId: page.id, key: s.key, campaignId: s.campaignId ?? "", path }} secret={secret} heading={s.heading} />
+            <LockToggle hidden={{ entityId: page.id, key: s.key, campaignId: s.campaignId ?? "", path }} locked={s.lockedByUser} heading={s.heading} />
           </>
         }
       >

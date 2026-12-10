@@ -223,7 +223,7 @@ The AI sets severity on each update. The server forces `major` for these types: 
 
 **Parents and facts.** A page's parent must be in the same world and may not make a loop. A quick fact must be one of its type's fields, and a fact that names a page must resolve to one.
 
-**User locks.** Any section or field the user edits gets `locked_by_user`. AI writes to it are refused; the AI may instead log an update proposing a change, which the user sees next to the locked text.
+**User locks.** Any section or field the user edits gets `locked_by_user`. AI writes to it are refused; the AI may instead log an update proposing a change, which the user sees next to the locked text. The user can unlock a section from its header in the web app (Lock / Unlock toggle, one `versions` row each, shown in History), so the AI may write to it again, and lock any section the same way; an edit saved later locks it again.
 
 **Conflicts.** A proposed update that contradicts a confirmed fact or a ruling isn't merged. It's parked with status `proposed` and a `conflicts_with` link, and shows at the top of the review queue. For the MVP, "contradicts" means it supersedes or edits something user-locked or confirmed and of `major` severity. Semantic contradiction detection is out of scope.
 
