@@ -139,7 +139,7 @@ export async function editSection(_: ActionState, f: FormData): Promise<ActionSt
     ...(f.has("expected") && { expectedBody: str(f, "expected") }),
   });
   if (!r.ok) return r.refusal.rule === "stale" ? { ...fail(r.refusal.message), stale: true } : fail(r.refusal.message);
-  return done(f, `Saved as ${kind === "retcon" ? "a retcon" : "a change from now on"}. The section is now locked against AI edits.`);
+  return done(f, `Saved as ${kind === "retcon" ? "a retcon" : "a change from now on"}. The section is now locked against AI edits; Unlock in its header lets the GM edit it again.`);
 }
 
 export async function addSection(_: ActionState, f: FormData): Promise<ActionState> {
@@ -167,6 +167,17 @@ export async function setSectionVisibility(f: FormData) {
     key: req(f, "key"),
     campaignId: str(f, "campaignId") || null,
     visibility: str(f, "visibility") === "secret" ? "secret" : "public",
+  });
+  revalidatePath(str(f, "path") || "/", "layout");
+}
+
+/** The Lock / Unlock toggle on a section: whether GM writes to it are refused. */
+export async function setSectionLock(f: FormData) {
+  await (await app()).engine.userEditSection({
+    entityId: req(f, "entityId"),
+    key: req(f, "key"),
+    campaignId: str(f, "campaignId") || null,
+    locked: str(f, "locked") === "true",
   });
   revalidatePath(str(f, "path") || "/", "layout");
 }
