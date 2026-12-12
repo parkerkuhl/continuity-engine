@@ -143,8 +143,15 @@ export function renderOpened(o: CampaignOpened, guide: string): string {
     lines.push(
       "",
       "## Recurring characters with no voice card",
-      "Give each one before they speak again: `edit_entity` with section key `voice` (two or three lines on how they talk, a few verbal habits, one sample line in their own words), after reading them.",
+      `Give each one before they speak again, after reading them: \`edit_entity\` with section key \`voice\`. ${VOICE_CARD_FORMAT}`,
       ...o.missingVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}, in ${x.scenes} scenes)`),
+    );
+  if (o.looseVoice.length)
+    lines.push(
+      "",
+      "## Voice cards to tighten",
+      `Before they speak again, rewrite each card with \`edit_entity\` (section key \`voice\`): ${VOICE_CARD_FORMAT}`,
+      ...o.looseVoice.map((x) => `- ${x.entity.name} (${x.entity.slug}): ${x.issues.join("; ")}`),
     );
   const live = o.rulings.filter((r) => r.status === "active");
   const retiredCount = o.rulings.length - live.length;
@@ -212,7 +219,8 @@ function entityBlock(ctx: EntityContext, extra: string[] = []): { open: string; 
     else if (i.kind === "section" && i.section === voiceItem) continue;
     else open.push(itemText(i));
   }
-  if (updates.length) open.push("### Updates", ...updates);
+  if (updates.length) open.push(ctx.short ? "### Updates from this chat" : "### Updates", ...updates);
+  if (ctx.short) open.push(`_Short page: you had it in full earlier in this chat (${ctx.short.sections} section(s), ${ctx.short.updates} older update(s) left out). read_entity, or get_context with full: true, shows it all again._`);
   const folded = ctx.folded.updates.length + ctx.folded.knows.length;
   if (folded) open.push(`_${folded} older update(s) folded: replaced by a newer location, item or faction update, or older minor ones (${[...ctx.folded.updates, ...ctx.folded.knows].sort((a, b) => a - b).map((n) => `#${n}`).join(", ")}). read_entity shows the full history._`);
   const knowsOpen = ctx.knows.filter((u) => !ctx.secretUpdateIds.has(u.id));
@@ -272,6 +280,10 @@ export function renderRefresh(r: { scene: { chapter: number; number: number; log
   if (closing.secret.length) lines.push("", "---", GM_ONLY, ...closing.secret);
   return lines.join("\n");
 }
+
+/** The voice card format every nudge asks for (SPEC "Voice cards"). */
+export const VOICE_CARD_FORMAT =
+  "Three short lines: **Speaks:** rhythm, register and verbal habits. **Humor:** the kind of joke they make, or none. **Sample:** one line in their own words. Keep it under 450 characters; no two characters share a kind of humor.";
 
 export const BEFORE_YOU_WRITE = "## Before you write (check your draft against this before posting)";
 /** The last line of get_context, pointing back to the block at the top. */
@@ -434,6 +446,13 @@ export function renderLogged(r: SceneLogged, opts: { reanchor?: boolean } = {}):
   if (r.proseNote) lines.push("", `> ⚠ ${r.proseNote}`);
   if (r.ruleHits.length) lines.push("", "## Rules the prose check flagged in this scene", ...r.ruleHits.map((h) => `${ruleItem(h)} (${h.hits} hit${h.hits === 1 ? "" : "s"})`), "Fix these from the next reply on. If one was flagged by mistake, ignore it.");
   if (r.unknownSlips.length) lines.push("", `> ⚠ These slips match no active ruling and weren't counted: ${r.unknownSlips.join(", ")}. Use the short ids in brackets.`);
+  if (r.voiceChecked.length || r.voiceUnchecked.length || r.unknownSpeakers.length) {
+    lines.push("", "## Voice check");
+    for (const v of r.voiceChecked) lines.push(`- ${v.entity.name}: checked against the card${v.fixed && !/^(nothing|none|no changes?)\.?$/i.test(v.fixed) ? `; fixed: ${v.fixed}` : ", nothing to fix"}`);
+    if (r.voiceUnchecked.length)
+      lines.push(`> ⚠ No voice check for ${r.voiceUnchecked.map((e) => e.name).join(", ")}. If they spoke in this scene, check their lines against their card now, fix any that drifted in your next reply, and name them in voice_check next time.`);
+    if (r.unknownSpeakers.length) lines.push(`> ⚠ These voice_check speakers match no page: ${r.unknownSpeakers.join(", ")}.`);
+  }
   if (r.voiceAuditDue) {
     const d = r.drift;
     lines.push(
