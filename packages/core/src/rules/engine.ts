@@ -244,6 +244,8 @@ export interface CampaignOpened {
   staleThreads: StaleThread[];
   /** Recurring characters with no voice card yet, with how many logged scenes they were in. */
   missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  /** Canon characters in this campaign whose page still lacks canon sections (SPEC "Canon pages"). */
+  thinCanon: ThinCanonPage[];
   /** Recurring characters whose voice card is too long or has no Humor line (SPEC "Voice cards"). */
   looseVoice: { entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[];
   /** The story's "now": the latest logged scene's story time, or the campaign's as-of moment. */
@@ -256,6 +258,12 @@ export interface CampaignOpened {
   passages: PassageExample[];
 }
 
+/** A canon character's page with the canon slots it still lacks. */
+export interface ThinCanonPage {
+  entity: Pick<Entity, "id" | "slug" | "name">;
+  missing: string[];
+}
+
 /** What `RulesEngine.health` returns for the GM health page. */
 export interface GmHealth {
   loggedScenes: number;
@@ -265,6 +273,9 @@ export interface GmHealth {
   looseVoice: { entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[];
   missingAgendas: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
   missingToPc: Pick<Entity, "id" | "slug" | "name">[];
+  thinCanon: ThinCanonPage[];
+  /** How often `refresh_voice` ran in each scene that has started, oldest first. */
+  voiceRefreshes: { scene: { id: string; chapter: number; number: number; logged: boolean }; count: number; last: string | null }[];
   staleThreads: StaleThread[];
   updates: { live: number; proposed: number; superseding: number; superseded: number; retracted: number; missingStoryTime: number };
   voice: { scenesSinceAudit: number; every: number } | null;
@@ -465,6 +476,34 @@ export function findVoiceSection<S extends { key: string; visibility?: string }>
 export const TO_PC_HEADING = "To the PC";
 
 /**
+ * The sections a canon character's page should hold once they enter the story (SPEC "Canon pages"): the GM fills
+ * them from the setting's own files, so the page carries what canon says, not a one-line stub. Inventory is left out:
+ * it comes from play.
+ */
+export const CANON_SLOTS = ["Background", "Appearance", "Personality", "Voice", "Wants", "Relationships"] as const;
+
+/** Source values that mean "drawn from the established setting", so canon pages get the fill nudge. */
+const CANON_SOURCES = new Set(["canon", "unverified"]);
+
+/**
+ * The canon slots a page still lacks (no section with text under that key, or under `<key>-secret`), plus "Summary"
+ * when it is empty and "To the PC" when `toPc` asks for it. Null when the page isn't a canon character.
+ */
+export function canonGaps(page: EntityPage, opts: { toPc?: boolean } = {}): string[] | null {
+  if (page.type !== "character" || !CANON_SOURCES.has(page.source) || page.status === "rejected") return null;
+  const filled = new Set(page.sections.filter((x) => x.bodyMd.trim()).map((x) => x.key.replace(/-secret$/, "")));
+  const out: string[] = [];
+  if (!page.summary.trim()) out.push("Summary");
+  if (opts.toPc && !findToPcSection(page.sections.filter((x) => x.bodyMd.trim()))) out.push(TO_PC_HEADING);
+  for (const slot of CANON_SLOTS) {
+    const key = slugify(slot);
+    const has = slot === "Voice" ? !!findVoiceSection(page.sections.filter((x) => x.bodyMd.trim())) || filled.has(key) : filled.has(key);
+    if (!has) out.push(slot);
+  }
+  return out;
+}
+
+/**
  * Keys Claude has used for the same idea, such as "to-pc" from a "To PC" heading. A new section with one of them
  * is written as `to-the-pc`, and a page that already has one reads it as its To the PC label.
  */
@@ -528,6 +567,7 @@ export class RulesEngine {
       staleThreads: await this.staleThreads(campaign),
       storyNow: await this.storyNow(campaign),
       missingVoice: await this.missingVoice(campaign),
+      thinCanon: await this.thinCanon(campaign),
       looseVoice: await this.looseVoice(campaign),
       voice: voiceReminder(anchor, campaign.settings, await this.storage.listRulings(campaign.worldId, campaignId)),
       recap: [...(await this.storage.listChapters(campaignId))].reverse().find((ch) => ch.recapMd.trim()) ?? null,
@@ -721,6 +761,8 @@ export class RulesEngine {
       looseVoice: await this.looseVoice(campaign),
       missingAgendas: ag.missing,
       missingToPc: await this.missingToPc(campaign),
+      thinCanon: await this.thinCanon(campaign),
+      voiceRefreshes: scenes.map((x) => ({ scene: { id: x.id, chapter: x.chapter, number: x.number, logged: !!x.loggedAt }, count: x.voiceRefreshes.length, last: x.voiceRefreshes.at(-1) ?? null })),
       staleThreads: await this.staleThreads(campaign),
       updates: {
         live: live.length,
@@ -734,6 +776,31 @@ export class RulesEngine {
       drift: (await this.checkedScenes(campaign)).filter((x) => x.stats.words > 0),
       checks: standing,
     };
+  }
+
+  /**
+   * The canon slots a page lacks, read with this campaign's layer when there is one (SPEC "Canon pages"); null when
+   * the page isn't a canon character. A character other than the PC also needs a To the PC line in a campaign.
+   */
+  async canonGapsOf(entityId: string, campaignId: string | null): Promise<string[] | null> {
+    const page = await this.storage.getPage(entityId, { campaignId });
+    if (!page) return null;
+    const campaign = campaignId ? await this.storage.getCampaign(campaignId) : null;
+    const pc = campaign ? await this.pcEntity(campaign) : null;
+    return canonGaps(page, { toPc: !!campaign && page.id !== pc?.id });
+  }
+
+  /** Canon characters in the campaign (other than the PC) whose page still lacks canon slots, by name. */
+  async thinCanon(campaign: Campaign): Promise<ThinCanonPage[]> {
+    const pc = await this.pcEntity(campaign);
+    const out: ThinCanonPage[] = [];
+    for (const e of await this.storage.listEntities(campaign.worldId, { campaignId: campaign.id, type: "character" })) {
+      if (e.id === pc?.id || !CANON_SOURCES.has(e.source)) continue;
+      const page = await this.storage.getPage(e.id, { campaignId: campaign.id });
+      const missing = page ? canonGaps(page, { toPc: true }) : null;
+      if (missing?.length) out.push({ entity: { id: e.id, slug: e.slug, name: e.name }, missing });
+    }
+    return out.sort((a, b) => a.entity.name.localeCompare(b.entity.name));
   }
 
   /** Characters other than the PC whose page has no "To the PC" section in this campaign. */
@@ -970,13 +1037,15 @@ export class RulesEngine {
   /**
    * The Before you write block for the scene in progress, without opening a new one (MCP `refresh_voice`, SPEC
    * "Re-anchoring"): a scene runs several turns, so the GM re-reads it mid-scene. Uses the unlogged scene's cast and
-   * place, or the last logged scene's when none is open. Records no reads and writes nothing.
+   * place, or the last logged scene's when none is open. Records no reads and writes no content: it stamps the call on
+   * that scene (`voiceRefreshes`, bookkeeping without a `versions` row) so GM health and log_scene can show it ran.
    */
   async refreshVoice(input: { sessionId: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
-    const scene = (await this.storage.getLatestScene(campaign.id)) ?? null;
+    const latest = (await this.storage.getLatestScene(campaign.id)) ?? null;
+    const scene = latest ? await this.storage.noteVoiceRefresh(latest.id) : null;
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
     const ids = scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
     const entities: EntityContext[] = [];

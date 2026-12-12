@@ -166,6 +166,7 @@ export function scopeStorage(inner: Storage, userId: string): Storage {
     createScene: async (input, meta) => ((await campaign(input.campaignId)) ? inner.createScene(input, meta) : denied(`campaign ${input.campaignId}`)),
     updateScene: async (id, patch, meta) => inner.updateScene(id, patch, meta), // scene ids come only from getLatestScene/listScenes, which are scoped
     getLatestScene: async (campaignId) => ((await campaign(campaignId)) ? inner.getLatestScene(campaignId) : null),
+    noteVoiceRefresh: async (sceneId) => inner.noteVoiceRefresh(sceneId), // scene ids come only from scoped scene reads
     listScenes: async (campaignId) => ((await campaign(campaignId)) ? inner.listScenes(campaignId) : []),
 
     // timeline entries

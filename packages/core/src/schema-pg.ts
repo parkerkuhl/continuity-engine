@@ -258,6 +258,8 @@ export const scenes = pgTable("scenes", {
   storyTime: text("story_time"),
   /** Drift reduction round 3: counts from the prose check of the scene's narration (never the prose itself). */
   voiceStats: json<VoiceStats>("voice_stats"),
+  /** Times `refresh_voice` ran for this scene (bookkeeping: written without a `versions` row). */
+  voiceRefreshes: json<string[]>("voice_refreshes").notNull().default(sql`'[]'::jsonb`),
 });
 
 export const gmNotes = pgTable("gm_notes", {
