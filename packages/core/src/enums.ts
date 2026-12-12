@@ -118,6 +118,8 @@ export const VoiceStats = z.object({
   rules: z.record(z.string(), z.number().int().min(1)).optional(),
   /** Slips the GM reported in log_scene `slips` after auditing the scene: ruling id -> count. */
   slips: z.record(z.string(), z.number().int().min(1)).optional(),
+  /** Characters whose lines the GM checked against their voice card, from log_scene `voice_check` (entity ids). */
+  checked: z.array(z.string()).optional(),
 });
 export type VoiceStats = z.infer<typeof VoiceStats>;
 

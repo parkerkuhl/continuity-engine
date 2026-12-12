@@ -42,7 +42,7 @@ import type { ImageFiles } from "../markdown/images-file";
 import { slugify } from "../slug";
 import { measureProse, type ScenePace } from "./prose";
 import { RULE_CHARS, ruleTargets, rulingText, shortId, similarRulings, slippingRules, sortRulings, splitAvoid, type SlippingRule } from "./rulings";
-import { DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, ruleLine, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type RuleLine, type VoiceCard, type VoiceReminder } from "./anchor";
+import { voiceCardIssues, DEFAULT_TELLS, PASSAGE_WORDS, factsToHonor, pickPassages, ruleLine, voiceCards, voiceReminder, wordCount, type BeforeYouWrite, type PassageExample, type RuleLine, type VoiceCard, type VoiceReminder } from "./anchor";
 import { containsPhrase, presenceChecks, sharedPhrase, unreadChecks, updateChecks, type ContinuityCheck } from "./checks";
 import { GLOSSARY_SLUG, glossaryTerms, sortTerms, termsNamedIn, type GlossaryTerm } from "./glossary";
 import { MemoryFileStore, safeKey, type FileStore, type StoredFile } from "../files";
@@ -70,7 +70,7 @@ import type {
   Version,
   WriteMeta,
 } from "../storage/types";
-import { assembleEntityContext, type EntityContext } from "./precedence";
+import { assembleEntityContext, shortContext, type EntityContext } from "./precedence";
 import { describeFacts, effectiveFacts, mergeFacts } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { ok, refuse, type Refusal, type Result } from "./result";
@@ -244,6 +244,8 @@ export interface CampaignOpened {
   staleThreads: StaleThread[];
   /** Recurring characters with no voice card yet, with how many logged scenes they were in. */
   missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  /** Recurring characters whose voice card is too long or has no Humor line (SPEC "Voice cards"). */
+  looseVoice: { entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[];
   /** The story's "now": the latest logged scene's story time, or the campaign's as-of moment. */
   storyNow: string | null;
   /** The voice anchor's lines with the phrases to avoid (built-in tells included unless off), shown last. */
@@ -260,6 +262,7 @@ export interface GmHealth {
   missingStoryTime: Scene[];
   unloggedScene: Scene | null;
   missingVoice: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
+  looseVoice: { entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[];
   missingAgendas: { entity: Pick<Entity, "id" | "slug" | "name">; scenes: number }[];
   missingToPc: Pick<Entity, "id" | "slug" | "name">[];
   staleThreads: StaleThread[];
@@ -376,6 +379,12 @@ export interface SceneLogged {
   proseNote: string | null;
   /** log_scene `slips` refs that matched no active ruling. */
   unknownSlips: string[];
+  /** log_scene `voice_check`: the speakers checked against their card and what the GM fixed (SPEC "Voice check on log_scene"). */
+  voiceChecked: { entity: Entity; fixed: string }[];
+  /** Characters in the scene (not the PC) with a voice card that `voice_check` didn't name. */
+  voiceUnchecked: Entity[];
+  /** `voice_check` speakers that matched no page. */
+  unknownSpeakers: string[];
 }
 
 /** What record_ruling and edit_ruling return. */
@@ -519,6 +528,7 @@ export class RulesEngine {
       staleThreads: await this.staleThreads(campaign),
       storyNow: await this.storyNow(campaign),
       missingVoice: await this.missingVoice(campaign),
+      looseVoice: await this.looseVoice(campaign),
       voice: voiceReminder(anchor, campaign.settings, await this.storage.listRulings(campaign.worldId, campaignId)),
       recap: [...(await this.storage.listChapters(campaignId))].reverse().find((ch) => ch.recapMd.trim()) ?? null,
       passages: await this.passagesFor(campaign),
@@ -633,6 +643,17 @@ export class RulesEngine {
     return out;
   }
 
+  /** Recurring characters (VOICE_CARD_SCENES or more logged scenes) whose voice card needs tightening. */
+  async looseVoice(campaign: Campaign): Promise<{ entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[]> {
+    const out: { entity: Pick<Entity, "id" | "slug" | "name">; issues: string[] }[] = [];
+    for (const { entity: e } of await this.recurringCharacters(campaign, VOICE_CARD_SCENES)) {
+      const page = await this.storage.getPage(e.id, { campaignId: campaign.id });
+      const issues = voiceCardIssues(findVoiceSection(page?.sections ?? [])?.bodyMd ?? "");
+      if (issues.length) out.push({ entity: { id: e.id, slug: e.slug, name: e.name }, issues });
+    }
+    return out;
+  }
+
   /** Characters other than the PC in at least `min` logged scenes, most-seen first. */
   private async recurringCharacters(campaign: Campaign, min: number): Promise<{ entity: Entity; scenes: number }[]> {
     const pc = await this.pcEntity(campaign);
@@ -697,6 +718,7 @@ export class RulesEngine {
       missingStoryTime: logged.filter((x) => !x.storyTime?.trim()),
       unloggedScene: await this.unloggedScene(campaign.id),
       missingVoice: await this.missingVoice(campaign),
+      looseVoice: await this.looseVoice(campaign),
       missingAgendas: ag.missing,
       missingToPc: await this.missingToPc(campaign),
       staleThreads: await this.staleThreads(campaign),
@@ -847,10 +869,10 @@ export class RulesEngine {
   // ================= reads =================
 
   /** Context for a scene. Logs every returned entity as read; starts a scene unless the last one is unlogged. */
-  async getContext(input: { sessionId: string; present: string[]; place?: string; threads?: string[] }): Promise<Result<SceneContext>> {
+  async getContext(input: { sessionId: string; present: string[]; place?: string; threads?: string[]; full?: boolean }): Promise<Result<SceneContext>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
-    const { campaign } = open.value;
+    const { campaign, session } = open.value;
 
     const present = await this.resolveAll(campaign, input.present);
     if (!present.ok) return present;
@@ -872,6 +894,12 @@ export class RulesEngine {
     }
 
     const all = dedupe([...(place ? [place] : []), ...present.value]);
+    // Short pages (SPEC "Short pages"): a page that was in an earlier scene of this chat and was read in it.
+    const chatScenes = (await this.storage.listScenes(campaign.id)).filter((x) => x.startedAt >= session.openedAt && x.id !== scene!.id);
+    const chatSceneIds = new Set(chatScenes.map((x) => x.id));
+    const inChat = new Set(chatScenes.flatMap((x) => [...x.presentEntityIds, ...(x.placeEntityId ? [x.placeEntityId] : [])]));
+    const seen = new Set<string>();
+    if (!input.full) for (const e of all) if (inChat.has(e.id) && (await this.storage.hasRead(input.sessionId, e.id))) seen.add(e.id);
     await this.storage.recordReads(input.sessionId, all.map((e) => e.id));
     const entities = [];
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
@@ -924,7 +952,7 @@ export class RulesEngine {
     const sorted = sortRulings(rulings, new Set(entities.map((c) => c.entity.id)));
     return ok({
       scene,
-      entities,
+      entities: entities.map((c) => (seen.has(c.entity.id) ? shortContext(c, chatSceneIds) : c)),
       rulings: [...sorted.play, ...sorted.canon],
       voiceAnchor: anchor,
       glossary: sortTerms(termsNamedIn(await this.glossary(campaign.worldId, campaign.id), texts)),
@@ -1303,6 +1331,8 @@ export class RulesEngine {
     prose?: string;
     /** Rules the GM's own audit found broken in this scene (short ruling ids); counted toward repeat slips. */
     slips?: string[];
+    /** Each speaker whose lines the GM checked against their voice card, and what it changed (SPEC "Voice check on log_scene"). */
+    voiceCheck?: { speaker: string; fixed: string }[];
   }): Promise<Result<SceneLogged>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
@@ -1414,12 +1444,20 @@ export class RulesEngine {
       if (r) slipCounts[r.id] = (slipCounts[r.id] ?? 0) + 1;
       else unknownSlips.push(ref);
     }
+    const voiceChecked: { entity: Entity; fixed: string }[] = [];
+    const unknownSpeakers: string[] = [];
+    for (const v of input.voiceCheck ?? []) {
+      const r = await this.resolve(campaign, v.speaker);
+      if (r.ok && !voiceChecked.some((x) => x.entity.id === r.value.id)) voiceChecked.push({ entity: r.value, fixed: v.fixed.trim() });
+      else if (!r.ok) unknownSpeakers.push(v.speaker);
+    }
     const checked = input.prose?.trim() ? await this.proseCheck(campaign, input.prose) : null;
     const hasSlips = Object.keys(slipCounts).length > 0;
+    const extra = { ...(hasSlips && { slips: slipCounts }), ...(voiceChecked.length && { checked: voiceChecked.map((x) => x.entity.id) }) };
     const voiceStats: VoiceStats | null = checked
-      ? { ...checked, ...(hasSlips && { slips: slipCounts }) }
-      : hasSlips
-        ? { words: 0, tells: {}, avoid: {}, copied: [], repeatedOpenings: 0, dashesPer1k: 0, tellsPer1k: 0, slips: slipCounts }
+      ? { ...checked, ...extra }
+      : Object.keys(extra).length
+        ? { words: 0, tells: {}, avoid: {}, copied: [], repeatedOpenings: 0, dashesPer1k: 0, tellsPer1k: 0, ...extra }
         : null;
     scene = await this.storage.updateScene(
       scene.id,
@@ -1528,6 +1566,7 @@ export class RulesEngine {
     const castContexts: EntityContext[] = [];
     for (const e of present.value) if (e.type === "character" && e.id !== pcId) castContexts.push(await assembleEntityContext(this.storage, campaign, e, pcId, { digest: true }));
     const cards = voiceCards(castContexts, pcId, findVoiceSection);
+    const voiceUnchecked = cards.flatMap((c) => (voiceChecked.some((x) => x.entity.id === c.entity.id) ? [] : present.value.filter((e) => e.id === c.entity.id)));
     const targets = ruleTargets(allRulings, anchor);
     const ruleHits = checked?.rules ? targets.filter((t) => checked.rules![t.key]).map((t) => ({ ref: t.key.startsWith("avoid:") ? null : shortId(t.key), text: t.text, hits: checked.rules![t.key]! })) : [];
     const words = checked?.words ?? 0;
@@ -1557,6 +1596,9 @@ export class RulesEngine {
       voiceRules: liveRules.filter((r) => r.kind === "voice").map(ruleLine),
       proseNote,
       unknownSlips,
+      voiceChecked,
+      voiceUnchecked,
+      unknownSpeakers,
     });
   }
 

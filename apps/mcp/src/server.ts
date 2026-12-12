@@ -22,6 +22,8 @@ import {
   renderLoadGuide,
   type Refusal,
   type Result,
+  findVoiceSection,
+  voiceCardIssues,
 } from "@continuity/core";
 import { z } from "zod";
 import * as md from "./render";
@@ -42,6 +44,13 @@ function refused(r: Refusal): CallToolResult {
     isError: true,
     content: [{ type: "text", text: md.refusalText(r) }, { type: "text", text: JSON.stringify({ ok: false, rule: r.rule, ref: r.ref ?? null }) }],
   };
+}
+
+/** After a write to a character page: what to tighten in its voice card, if anything (SPEC "Voice cards"). */
+function voiceCardNote(page: { type: string; sections: { key: string; visibility?: string; bodyMd: string }[] }): string {
+  if (page.type !== "character") return "";
+  const issues = voiceCardIssues(findVoiceSection(page.sections)?.bodyMd ?? "");
+  return issues.length ? `\n\nVoice card to tighten (${issues.join("; ")}). ${md.VOICE_CARD_FORMAT}` : "";
 }
 
 const kebab = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -200,7 +209,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           r.value.status === "proposed"
             ? `Stored as **proposed** (entity_id: ${r.value.id}): a draft until the user approves it in the web app. Show it to them; revise with edit_entity if they ask.`
             : `Stored as **confirmed** (entity_id: ${r.value.id}).`;
-        return reply(md.renderStoredPage(r.value, note), { entity_id: r.value.id, slug: r.value.slug, status: r.value.status });
+        return reply(md.renderStoredPage(r.value, note + voiceCardNote(r.value)), { entity_id: r.value.id, slug: r.value.slug, status: r.value.status });
       })(),
   );
 
@@ -249,7 +258,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           r.value.status === "proposed"
             ? "Stored; the page is **proposed** until the user approves it in the web app (logged in the changelog)."
             : "Stored as **confirmed** (logged in the changelog).";
-        return reply(md.renderStoredPage(r.value, note), { entity_id: r.value.id, status: r.value.status });
+        return reply(md.renderStoredPage(r.value, note + voiceCardNote(r.value)), { entity_id: r.value.id, status: r.value.status });
       })(),
   );
 
@@ -369,19 +378,20 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
     "get_context",
     {
       title: "Get context",
-      description: "Call before each scene with everyone present, the place and the threads in play. Returns where the story left off (the last logged scenes), open threads tagged with anyone or anywhere in the scene, when each character was last with the PC, continuity checks, summaries, updates, what each character knows, rulings and the voice sample to write this scene against, ranked by precedence, and marks each entity as read.",
+      description: "Call before each scene with everyone present, the place and the threads in play. Returns where the story left off (the last logged scenes), open threads tagged with anyone or anywhere in the scene, when each character was last with the PC, continuity checks, summaries, updates, what each character knows, rulings and the voice sample to write this scene against, ranked by precedence, and marks each entity as read. Pages you already had in full earlier in this chat come back short: the summary and this chat's updates.",
       inputSchema: {
         campaign_id: campaignId,
         present: z.array(z.string()).describe("names, aliases or slugs"),
         place: z.string().optional(),
         threads: z.array(z.string()).default([]).describe("titles (or a few words of a title) of threads in play; threads tagged with anyone present come back on their own"),
+        full: z.boolean().default(false).describe("true sends every page in full, even ones you already had in full earlier in this chat"),
       },
     },
     (a) =>
       guard(async () => {
         const s = await session(a.campaign_id);
         if (!s.ok) return refused(s.refusal);
-        const r = await engine.getContext({ sessionId: s.value, present: a.present, ...(a.place && { place: a.place }), threads: a.threads });
+        const r = await engine.getContext({ sessionId: s.value, present: a.present, ...(a.place && { place: a.place }), threads: a.threads, full: a.full });
         if (!r.ok) return refused(r.refusal);
         const text = md.renderContext(r.value);
         return reply(text, { scene_id: r.value.scene.id, read: r.value.entities.map((e) => e.entity.slug), warnings: r.value.warnings });
@@ -558,6 +568,10 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           .array(z.string())
           .default([])
           .describe("short ids of the voice rules your own audit of this scene found broken (one entry per broken rule); counted so rules that keep slipping come back first in the next Before you write block"),
+        voice_check: z
+          .array(z.object({ speaker: z.string().describe("a character who spoke in the scene"), fixed: z.string().describe("what you changed in their lines after checking them against their voice card, or \"nothing\"") }))
+          .default([])
+          .describe("your draft check, one entry per character (not the PC) who spoke: you read their lines against their voice card before posting. Characters in the scene with a card you leave out are flagged"),
         next: z
           .object({ present: z.array(z.string()), place: z.string().optional(), threads: z.array(z.string()).default([]) })
           .optional()
@@ -580,6 +594,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           ...(a.story_time && { storyTime: a.story_time }),
           ...(a.prose && { prose: a.prose }),
           ...(a.slips.length && { slips: a.slips }),
+          ...(a.voice_check.length && { voiceCheck: a.voice_check }),
         });
         if (!r.ok) return refused(r.refusal);
         let text = md.renderLogged(r.value, { reanchor: !a.next });
