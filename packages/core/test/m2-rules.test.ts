@@ -157,7 +157,7 @@ describe("Rule: precedence", () => {
     // rank 4: a proposed update
     await logOne(g, fact({ severity: "major", body: "Lost the arm." }));
 
-    const ctx = await g.engine.getContext({ sessionId: g.sessionId, present: ["rickard-snow"] });
+    const ctx = await g.engine.getContext({ sessionId: g.sessionId, present: ["rickard-snow"], full: true });
     if (!ctx.ok) throw new Error();
     const items = ctx.value.entities[0]!.items;
     const ranks = items.map((i) => i.rank);

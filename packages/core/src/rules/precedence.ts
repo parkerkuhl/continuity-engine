@@ -39,6 +39,24 @@ export interface EntityContext {
   parents: Pick<Entity, "id" | "slug" | "name" | "type">[];
   /** With `digest`: the seqs of older updates left out of `items` and `knows` (read_entity shows them all). */
   folded: { updates: number[]; knows: number[] };
+  /**
+   * Set when get_context sends the page short because this chat already had it in full (SPEC "Short pages"): its
+   * sections and the updates from before this chat are left out; these counts say how much.
+   */
+  short?: { sections: number; updates: number };
+}
+
+/**
+ * A page this chat has already had in full, cut to what changed since: the summary, plus updates (and what the
+ * character knows) logged in this chat's scenes. Sections and older updates are counted, not repeated; the voice
+ * card and facts to honor still come in the Before you write block.
+ */
+export function shortContext(c: EntityContext, chatSceneIds: Set<string>): EntityContext {
+  const fresh = (u: Update) => !!u.sceneId && chatSceneIds.has(u.sceneId);
+  const items = c.items.filter((i) => i.kind === "summary" || (i.kind === "update" && fresh(i.update)));
+  const sections = c.items.filter((i) => i.kind === "section").length;
+  const updates = c.items.filter((i) => i.kind === "update" && !fresh(i.update)).length + c.knows.filter((u) => !fresh(u)).length;
+  return { ...c, items, knows: c.knows.filter(fresh), folded: { updates: [], knows: [] }, short: { sections, updates: updates + c.folded.updates.length + c.folded.knows.length } };
 }
 
 /**

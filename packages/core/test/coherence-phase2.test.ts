@@ -16,7 +16,7 @@ async function game() {
   await engine.createEntity({ worldId: base.world.id, type: "item", name: "Iron Signet", source: "invention", summary: "A ring." });
   await engine.updateCampaign({ sessionId, pcSheet: { name: "Marro" }, asOf: "Spring, year 3" });
   const ctx = async (present: string[], place?: string) => {
-    const r = await engine.getContext({ sessionId, present, ...(place && { place }) });
+    const r = await engine.getContext({ sessionId, present, ...(place && { place }), full: true });
     if (!r.ok) throw new Error(r.refusal.message);
     return r.value;
   };

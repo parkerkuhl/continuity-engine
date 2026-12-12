@@ -33,7 +33,7 @@ describe("Before you write in get_context", () => {
         { entities: ["ana"], tags: ["ch-01"], type: "new-fact", severity: "major", body: "Ana sold the gate code.", knows: ["Ana"] },
       ],
     });
-    const r = await engine.getContext({ sessionId, present: ["Marro", "Ana"] });
+    const r = await engine.getContext({ sessionId, present: ["Marro", "Ana"], full: true });
     if (!r.ok) throw new Error(r.refusal.message);
     const text = renderContext(r.value);
     const at = text.indexOf(BEFORE_YOU_WRITE);

@@ -29,6 +29,43 @@ const fact = (over: Partial<UpdateInput> = {}): UpdateInput => ({
   ...over,
 });
 
+describe("Section lock toggle: the user can unlock a section so the GM can edit it again", () => {
+  it("unlocks and relocks without an edit kind, one versions row each, and the GM can then write", async () => {
+    const g = await game();
+    const saved = await g.engine.userEditSection({ entityId: g.rickard.id, key: "wants", body: "A keep by the sea.", editKind: "forward" });
+    const sectionId = saved.ok ? saved.value.id : "";
+    const versions = () => g.storage.listVersions({ objectType: "section", objectId: sectionId });
+    const before = (await versions()).length;
+
+    const unlocked = await g.engine.userEditSection({ entityId: g.rickard.id, key: "wants", locked: false });
+    expect(unlocked.ok && unlocked.value.lockedByUser).toBe(false);
+    expect(unlocked.ok && unlocked.value.bodyMd).toBe("A keep by the sea.");
+    const log = await versions();
+    expect(log.length).toBe(before + 1);
+    expect(log.some((v) => v.reason === "section unlocked")).toBe(true);
+
+    // Unlocking again changes nothing and writes nothing.
+    await g.engine.userEditSection({ entityId: g.rickard.id, key: "wants", locked: false });
+    expect((await versions()).length).toBe(before + 1);
+
+    await g.engine.readEntity({ sessionId: g.sessionId, ref: "rickard-snow" });
+    const ai = await g.engine.editEntity({ sessionId: g.sessionId, entity: "rickard-snow", sections: [{ key: "wants", body: "Gold." }] });
+    expect(ai.ok).toBe(true);
+
+    const relocked = await g.engine.userEditSection({ entityId: g.rickard.id, key: "wants", locked: true });
+    expect(relocked.ok && relocked.value.lockedByUser).toBe(true);
+    expect(relocked.ok && relocked.value.bodyMd).toBe("Gold.");
+    const again = await g.engine.editEntity({ sessionId: g.sessionId, entity: "rickard-snow", sections: [{ key: "wants", body: "Silver." }] });
+    expect(!again.ok && again.refusal.rule).toBe("locked_by_user");
+  });
+
+  it("an edit saved with locked false stays unlocked", async () => {
+    const g = await game();
+    const r = await g.engine.userEditSection({ entityId: g.rickard.id, key: "wants", body: "A ship.", editKind: "forward", locked: false });
+    expect(r.ok && r.value.lockedByUser).toBe(false);
+  });
+});
+
 describe("M5: editing a section locks it, and an AI write to it is then refused", () => {
   it("locks on save and refuses edit_entity on that section", async () => {
     const g = await game();

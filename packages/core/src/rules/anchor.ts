@@ -142,6 +142,22 @@ export function factsToHonor(entities: EntityContext[]): FactToHonor[] {
   return out.slice(0, FACTS_TO_HONOR);
 }
 
+/** A voice card longer than this crowds the Before you write block: about three lines plus one sample line. */
+export const VOICE_CARD_CHARS = 450;
+
+/**
+ * What to tighten in a voice card (SPEC "Voice cards"): too long, or no `Humor:` line saying what kind of joke this
+ * character makes (or that they don't), which keeps every character from sharing the narrator's wit.
+ */
+export function voiceCardIssues(body: string): string[] {
+  const out: string[] = [];
+  const text = body.trim();
+  if (!text) return out;
+  if (text.length > VOICE_CARD_CHARS) out.push(`${text.length} characters, over ${VOICE_CARD_CHARS}: cut it to about three lines plus one sample line`);
+  if (!/^\s*[-*]?\s*(\*\*)?humou?r\b/im.test(text)) out.push('no "Humor:" line saying what kind of joke they make, or that they don\'t');
+  return out;
+}
+
 /** The voice cards of the characters present (not the PC), from each page's public `voice` section. */
 export function voiceCards(entities: EntityContext[], pcId: string | null, findVoice: (sections: { key: string; visibility?: string; bodyMd: string }[]) => { bodyMd: string } | undefined): VoiceCard[] {
   const out: VoiceCard[] = [];

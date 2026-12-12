@@ -139,8 +139,9 @@ export default async function HealthPage({ params }: { params: Promise<{ campaig
         <Card title="Threads gone quiet" ok={!h.staleThreads.length} hint="Open threads untouched for six or more scenes.">
           {h.staleThreads.length > 0 && list(h.staleThreads.map((t) => <><span className="font-semibold">{t.thread.title}</span> <span className="text-faint">({t.scenesSince} scenes)</span></>))}
         </Card>
-        <Card title="Voice cards" ok={!h.missingVoice.length} hint="Recurring characters with no Voice section on how they speak.">
-          {h.missingVoice.length > 0 && list(h.missingVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes)</span></>))}
+        <Card title="Voice cards" ok={!h.missingVoice.length && !h.looseVoice.length} hint="Recurring characters with no Voice section, or a card that is too long or has no Humor line.">
+          {h.missingVoice.length > 0 && list(h.missingVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes, no card)</span></>))}
+          {h.looseVoice.length > 0 && list(h.looseVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.issues.join("; ")})</span></>))}
         </Card>
         <Card title="Off-screen agendas" ok={!h.missingAgendas.length} hint="Recurring characters with no agenda in the GM notes.">
           {h.missingAgendas.length > 0 && list(h.missingAgendas.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes)</span></>))}
