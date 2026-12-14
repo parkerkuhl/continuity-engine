@@ -61,6 +61,8 @@ export interface World {
   asOfStoryTime: string | null;
   /** Cover image (SPEC "Images"), set from the web app only. */
   cover: ImageRef | null;
+  /** When the user deleted the world (moved it to Deleted worlds), else null. A deleted world and its campaigns read as missing to the engine. */
+  deletedAt: string | null;
 }
 
 export interface Campaign {
@@ -170,7 +172,7 @@ export interface NewEntity {
 
 export type EntityPatch = Partial<Pick<Entity, "type" | "slug" | "name" | "aliases" | "source" | "summary" | "status" | "facts" | "image" | "parentId">>;
 export type SectionPatch = Partial<Pick<Section, "heading" | "bodyMd" | "visibility" | "order" | "lockedByUser">>;
-export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime" | "cover">>;
+export type WorldPatch = Partial<Pick<World, "name" | "pitch" | "depth" | "defaultApprovalMode" | "asOfStoryTime" | "cover" | "deletedAt">>;
 
 export type CampaignPatch = Partial<
   Pick<Campaign, "name" | "settings" | "approvalMode" | "severityPolicy" | "asOfStoryTime" | "currentChapter" | "spoilersOn">

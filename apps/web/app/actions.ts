@@ -304,6 +304,19 @@ export async function rejectPage(_: ActionState, f: FormData): Promise<ActionSta
   return done(f, `Rejected. ${r.value.name} is kept as a record but left out of the wiki and the GM's context.`);
 }
 
+export async function deleteWorld(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.deleteWorld({ worldId: req(f, "worldId"), confirmName: str(f, "confirmName") ?? "" });
+  if (!r.ok) return fail(r.refusal.message);
+  revalidatePath("/", "layout");
+  redirect("/?deleted=" + encodeURIComponent(r.value.id));
+}
+
+export async function restoreWorld(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.restoreWorld({ worldId: req(f, "worldId") });
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, `Restored ${r.value.name}.`);
+}
+
 export async function setWorldAsOf(_: ActionState, f: FormData): Promise<ActionState> {
   const r = await (await app()).engine.updateWorld({ worldId: req(f, "worldId"), asOf: str(f, "asOf") ?? "", author: "user" });
   if (!r.ok) return fail(r.refusal.message);

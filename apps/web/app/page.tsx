@@ -5,15 +5,19 @@ import { CopyButton } from "@/components/copy-button";
 import { APPROVAL_MODES } from "@/lib/format";
 import { app, isRemote, localDbPath } from "@/lib/server";
 import { headers } from "next/headers";
-import { createCampaign, createWorld, importWorld } from "./actions";
+import { createCampaign, createWorld, deleteWorld, importWorld, restoreWorld } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Worlds · Continuity Engine" };
 
 const PROMPT = "Let's build a world";
 
-export default async function Home() {
-  const rows = await (await app()).views.home();
+export default async function Home({ searchParams }: { searchParams: Promise<{ deleted?: string }> }) {
+  const { engine, views } = await app();
+  const rows = await views.home();
+  const deleted = await engine.deletedWorlds();
+  const deletedId = (await searchParams).deleted;
+  const justDeleted = deleted.find((d) => d.world.id === deletedId)?.world;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host") ?? "your-site"}`;
   return (
@@ -21,9 +25,18 @@ export default async function Home() {
       <div>
         <h1 className="page-title">Worlds</h1>
         <p className="mt-1.5 text-muted">
-          {rows.length === 0 ? "Three ways to start. Most people build their world with Claude in the chat." : "Your worlds, the same ones Claude sees as the GM."}
+          {rows.length === 0 && deleted.length === 0 ? "Three ways to start. Most people build their world with Claude in the chat." : "Your worlds, the same ones Claude sees as the GM."}
         </p>
       </div>
+      {justDeleted && (
+        <p role="status" className="rounded-lg border border-line bg-subtle px-3 py-2 text-[13px]">
+          Deleted {justDeleted.name}. Claude and the app no longer see it. You can bring it back from{" "}
+          <a href="#deleted-worlds" className="link">
+            Deleted worlds
+          </a>
+          .
+        </p>
+      )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-4">
         {rows.map(({ world, campaigns, entityCount }) => (
           <section key={world.id} className="card">
@@ -68,6 +81,25 @@ export default async function Home() {
               <input name="name" placeholder="New campaign name" className="input" aria-label={`New campaign in ${world.name}`} required />
               <button className="btn shrink-0">Create campaign</button>
             </ActionForm>
+            <details className="mt-3 text-[13px]">
+              <summary className="cursor-pointer list-none text-muted hover:text-danger [&::-webkit-details-marker]:hidden">Delete world…</summary>
+              <ActionForm action={deleteWorld} keepInput className="mt-2 flex flex-col gap-2 rounded-lg border border-danger-border bg-danger-soft p-3">
+                <input type="hidden" name="worldId" value={world.id} />
+                <p>
+                  This removes <b>{world.name}</b>, its {entityCount} page{entityCount === 1 ? "" : "s"} and{" "}
+                  {campaigns.length === 0 ? "no campaigns" : `${campaigns.length} campaign${campaigns.length === 1 ? "" : "s"}`} from the app and from Claude. Nothing is erased: you can restore it from Deleted worlds at the bottom of this page.{" "}
+                  <a href={`/w/${world.id}/export`} className="link">
+                    Export a copy
+                  </a>{" "}
+                  first if you want one.
+                </p>
+                <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+                  Type the world&apos;s name to confirm
+                  <input name="confirmName" placeholder={world.name} autoComplete="off" className="input font-normal" aria-label={`Type ${world.name} to delete it`} required />
+                </label>
+                <button className="btn-danger btn-sm self-start">Delete world</button>
+              </ActionForm>
+            </details>
           </section>
         ))}
       </div>
@@ -139,6 +171,28 @@ export default async function Home() {
           </ActionForm>
         </section>
       </div>
+      {deleted.length > 0 && (
+        <section id="deleted-worlds" className="card">
+          <h2 className="card-title">Deleted worlds</h2>
+          <p className="mt-1 text-sm text-muted">Hidden from the app and from Claude, with everything in them. Restore brings a world back as it was.</p>
+          <ul className="mt-3 divide-y divide-line">
+            {deleted.map(({ world, campaigns }) => (
+              <li key={world.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span>
+                  <b className="font-serif text-[16px]">{world.name}</b>
+                  <span className="ml-2 text-xs text-muted">
+                    {campaigns.length} campaign{campaigns.length === 1 ? "" : "s"} · deleted {world.deletedAt?.slice(0, 10)}
+                  </span>
+                </span>
+                <ActionForm action={restoreWorld}>
+                  <input type="hidden" name="worldId" value={world.id} />
+                  <button className="btn btn-sm">Restore</button>
+                </ActionForm>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!isRemote() && (
         <p className="text-xs text-faint">
           About: this app and the GM share the database at <code>{localDbPath()}</code>.

@@ -7,6 +7,7 @@ export * from "./storage/types";
 export { SqliteStorage } from "./storage/sqlite";
 export { PgStorage } from "./storage/pg";
 export { scopeStorage } from "./storage/access";
+export { hideDeletedWorlds, type TrashAwareStorage } from "./storage/deleted";
 export { openPgDb, type PgDb } from "./db-pg";
 export { parseEntityPage, renderEntityPage, PageFormatError } from "./markdown/entity-page";
 export { exportCampaign, exportCampaignImages, importCampaign, isCampaignExport, sceneLabel, CAMPAIGN_FILE } from "./markdown/campaign";

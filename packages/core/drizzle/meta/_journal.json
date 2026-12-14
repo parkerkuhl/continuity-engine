@@ -85,6 +85,13 @@
       "when": 1796913716810,
       "tag": "0011_ruling_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797274074598,
+      "tag": "0012_world_deleted",
+      "breakpoints": true
     }
   ]
 }
