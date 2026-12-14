@@ -1,0 +1,1 @@
+ALTER TABLE "scenes" ADD COLUMN "voice_refreshes" jsonb DEFAULT '[]'::jsonb NOT NULL;
