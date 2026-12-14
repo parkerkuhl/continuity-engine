@@ -36,6 +36,7 @@ import {
   type RulingKind,
 } from "../enums";
 import { hasLevel2Heading } from "../markdown/sections";
+import { hideDeletedWorlds, type TrashAwareStorage } from "../storage/deleted";
 import { exportWorld, exportWorldImages, importWorld, type Files } from "../markdown/world";
 import { exportCampaign, exportCampaignImages, importCampaign } from "../markdown/campaign";
 import type { ImageFiles } from "../markdown/images-file";
@@ -491,10 +492,14 @@ export function findToPcSection<S extends { key: string }>(sections: S[]): S | u
 const AI = (reason?: string): WriteMeta => ({ author: "ai", reason: reason ?? null });
 
 export class RulesEngine {
-  constructor(
-    readonly storage: Storage,
-    opts: EngineOptions = {},
-  ) {
+  /** The storage every rule reads and writes through: deleted worlds and their campaigns read as missing here. */
+  readonly storage: TrashAwareStorage;
+  /** The storage underneath, which still sees deleted worlds: only the Deleted worlds list and restore use it. */
+  private readonly all: Storage;
+
+  constructor(storage: Storage, opts: EngineOptions = {}) {
+    this.all = storage;
+    this.storage = hideDeletedWorlds(storage);
     this.ownerId = opts.ownerId ?? null;
     this.imports = opts.imports ?? memoryImportStore();
     this.files = opts.files ?? new MemoryFileStore();
@@ -1933,7 +1938,7 @@ export class RulesEngine {
   /** The single owner of this install (MVP: one user). Created on first use. */
   async owner(): Promise<string> {
     if (this.ownerId) return this.ownerId;
-    const worlds = await this.storage.listWorlds();
+    const worlds = await this.all.listWorlds();
     this.ownerId = worlds[0]?.ownerId ?? (await this.storage.createUser({ name: "Owner" }, { author: "user", reason: "first run" })).id;
     return this.ownerId;
   }
@@ -1969,6 +1974,35 @@ export class RulesEngine {
         input.author === "user" ? { author: "user", reason: "web app" } : AI("create_world"),
       ),
     );
+  }
+
+  /**
+   * Deletes a world from the web app (SPEC "Deleting a world"): it moves to Deleted worlds with all its
+   * pages, campaigns and history, and Claude and the app stop seeing it. Nothing is erased; `restoreWorld`
+   * brings it back. The user types the world's name to confirm. User only: no MCP tool calls this.
+   */
+  async deleteWorld(input: { worldId: string; confirmName: string }): Promise<Result<World>> {
+    const world = await this.storage.getWorld(input.worldId);
+    if (!world) return refuse("not_found", `No world ${input.worldId}.`);
+    if (input.confirmName.trim() !== world.name.trim()) return refuse("invalid", `Type the world's name, ${world.name}, exactly to delete it.`);
+    const out = await this.all.updateWorld(world.id, { deletedAt: new Date().toISOString() }, { author: "user", reason: "world deleted" });
+    this.storage.forget(world.id);
+    return ok(out);
+  }
+
+  /** Brings a deleted world back, with its campaigns, as it was. */
+  async restoreWorld(input: { worldId: string }): Promise<Result<World>> {
+    const world = (await this.deletedWorlds()).find((r) => r.world.id === input.worldId)?.world;
+    if (!world) return refuse("not_found", `No deleted world ${input.worldId}.`);
+    const out = await this.all.updateWorld(world.id, { deletedAt: null }, { author: "user", reason: "world restored" });
+    this.storage.forget(world.id);
+    return ok(out);
+  }
+
+  /** Deleted worlds this account can see, with their campaigns, most recently deleted first. */
+  async deletedWorlds(): Promise<{ world: World; campaigns: Campaign[] }[]> {
+    const worlds = (await this.all.listWorlds()).filter((w) => w.deletedAt).sort((a, b) => (b.deletedAt ?? "").localeCompare(a.deletedAt ?? ""));
+    return Promise.all(worlds.map(async (world) => ({ world, campaigns: await this.all.listCampaigns(world.id) })));
   }
 
   /**

@@ -1,0 +1,1 @@
+ALTER TABLE `worlds` ADD `deleted_at` text;

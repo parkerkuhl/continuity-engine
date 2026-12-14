@@ -73,6 +73,8 @@ export const worlds = sqliteTable("worlds", {
   asOfStoryTime: text("as_of_story_time"),
   /** Cover image (SPEC "Images"). */
   cover: json<ImageRef>("cover"),
+  /** Set when the user deletes the world: it and its campaigns are hidden everywhere until restored. Nothing is erased. */
+  deletedAt: text("deleted_at"),
 });
 
 export const campaigns = sqliteTable("campaigns", {

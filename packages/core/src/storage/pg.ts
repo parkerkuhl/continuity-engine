@@ -230,6 +230,7 @@ export class PgStorage implements Storage {
       defaultApprovalMode: check(ApprovalMode, input.defaultApprovalMode, "approval mode"),
       asOfStoryTime: input.asOfStoryTime?.trim() || null,
       cover: null,
+      deletedAt: null,
     };
     return this.write("world", meta, async (tx) => {
       await tx.insert(s.worlds).values(world);
