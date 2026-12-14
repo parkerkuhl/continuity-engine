@@ -1,5 +1,5 @@
 {
-  "id": "580e2bd3-43ff-4c14-b45b-fee46c14b500",
+  "id": "aa2d4d28-3f1c-4910-a2ac-322b734b04bf",
   "prevId": "4e88975c-8de6-4dc9-a866-3dda658bfb40",
   "version": "7",
   "dialect": "postgresql",
@@ -841,13 +841,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
-        },
-        "voice_refreshes": {
-          "name": "voice_refreshes",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         }
       },
       "indexes": {},
@@ -1746,6 +1739,12 @@
         "cover": {
           "name": "cover",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

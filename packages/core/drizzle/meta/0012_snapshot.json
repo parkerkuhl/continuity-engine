@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d0a33c4e-ca39-4118-8c26-fbd14ac2425c",
+  "id": "34d5ed41-d681-4cac-8e36-635ed942f32a",
   "prevId": "be0b7665-ade2-4002-9c63-01d8d3c5555c",
   "tables": {
     "campaigns": {
@@ -853,14 +853,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "voice_refreshes": {
-          "name": "voice_refreshes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
         }
       },
       "indexes": {},
@@ -1748,6 +1740,13 @@
         },
         "cover": {
           "name": "cover",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

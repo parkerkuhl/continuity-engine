@@ -64,7 +64,7 @@ Two layers: **world** rows hold shared canon; **campaign** rows hold one playthr
 | --- | --- | --- |
 | `users` | id, name | One row for now |
 | `permissions` | subject\_type (world, campaign), subject\_id, user\_id, role (owner, editor, player, viewer) | Only `owner` is used in the MVP |
-| `worlds` | id, owner\_id, name, pitch, depth (compact, full), default\_approval\_mode, as\_of\_story\_time, cover | `as_of_story_time` is the moment the world's pages describe; new campaigns start from it. `cover`: an image (see Images) |
+| `worlds` | id, owner\_id, name, pitch, depth (compact, full), default\_approval\_mode, as\_of\_story\_time, cover, deleted\_at? | `as_of_story_time` is the moment the world's pages describe; new campaigns start from it. `cover`: an image (see Images). `deleted_at`: set while the world is deleted (see Deleting a world) |
 | `campaigns` | id, world\_id, owner\_id, name, settings (JSON: genre, tone, difficulty, length, pacing, dice, turn length, content lines and veils, tells on or off), approval\_mode, severity\_policy, as\_of\_story\_time, current\_chapter, spoilers\_on, last\_session\_at | Settings mirror the GM prompt's intake answers |
 | `entities` | id, world\_id, campaign\_id (null = world canon), type, slug, name, aliases\[\], source (canon, ruling, invention, unverified), summary, status (proposed, confirmed, rejected), parent\_id, facts (JSON), image | `type`: character, place, faction, item, event, concept, rule. `summary` = the short current-state block the AI reads first. `status`: a page the AI drafts follows the approval mode (see Approval modes); rejected pages stay as records but drop out of lookups, search and context. `parent_id`: the page this one sits inside (a tavern in a city, a guild in a faction), same world, never a loop. `facts`: quick facts (see Quick facts). `image`: a portrait or picture (see Images) |
 | `sections` | id, entity\_id, campaign\_id (null = world), key, heading, body\_md, visibility (public, secret), order, locked\_by\_user | A campaign section with the same `key` overrides the world section in that campaign |
@@ -254,6 +254,8 @@ The AI sets severity on each update. The server forces `major` for these types: 
 **Unlogged scenes.** If the last scene has no `logged_at`, `open_campaign` and `get_context` both return a warning asking Claude to log it before narrating.
 
 **History.** Every change writes a `versions` row. Any version can be restored from the web app. Nothing is hard-deleted in the MVP; rejected and retconned updates stay as records.
+
+**Deleting a world** (added with Parker's OK, 2026-12-14). The user deletes a world from the web app's home page by typing its name; an Export link is offered first. Deleting sets `worlds.deleted_at` and writes one `versions` row. A deleted world, with its pages, campaigns, scenes and everything else in it, reads as missing to Claude and the web app, as if it weren't there. Nothing is erased: the home page lists Deleted worlds, and Restore brings one back as it was. There is no MCP tool for this.
 
 ## Phase 0: building the world
 
