@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "backup": { "schedule": "0 9 * * *", "path": "/cron/backup", "requestMethod": "GET" }
+  }
+}

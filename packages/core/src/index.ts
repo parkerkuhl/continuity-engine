@@ -10,6 +10,7 @@ export { scopeStorage } from "./storage/access";
 export { hideDeletedWorlds, type TrashAwareStorage } from "./storage/deleted";
 export { openPgDb, type PgDb } from "./db-pg";
 export { parseEntityPage, renderEntityPage, PageFormatError } from "./markdown/entity-page";
+export { backupFiles, pushBackup, type BackupResult } from "./backup";
 export { exportCampaign, exportCampaignImages, importCampaign, isCampaignExport, sceneLabel, CAMPAIGN_FILE } from "./markdown/campaign";
 export { exportWorld, exportWorldImages, importWorld, planWorldImport, applyWorldImport, readFiles, writeFiles, entityPath, renderLoadGuide, type Files } from "./markdown/world";
 export * from "./rules/result";

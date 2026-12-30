@@ -1,12 +1,12 @@
 /**
  * Remote mode only (Milestone 8): keeps the Supabase session fresh and sends signed-out visitors to
- * /login. The OAuth endpoints, the /mcp endpoint (which checks its own bearer token) and the sign-in
+ * /login. The OAuth endpoints, the /mcp and /cron endpoints (which check their own bearer tokens) and the sign-in
  * pages stay open. Local installs (no CONTINUITY_DATABASE_URL) skip this entirely.
  */
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const OPEN = [/^\/healthz/, /^\/login/, /^\/auth\//, /^\/\.well-known\//, /^\/oauth\/(token|register)/, /^\/mcp/, /^\/_next\//, /^\/favicon/];
+const OPEN = [/^\/healthz/, /^\/login/, /^\/auth\//, /^\/\.well-known\//, /^\/oauth\/(token|register)/, /^\/mcp/, /^\/cron\//, /^\/_next\//, /^\/favicon/];
 
 export async function proxy(req: NextRequest) {
   if (!process.env.CONTINUITY_DATABASE_URL) return NextResponse.next();

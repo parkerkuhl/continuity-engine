@@ -243,10 +243,15 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
             ) : (
               <>
                 <PcSheetBody data={pc} />
-                {scope.pc && (
+                {scope.pc ? (
                   <Link href={`${path}/e/${scope.pc.slug}`} className="link">
                     Open {scope.pc.name}&apos;s page
                   </Link>
+                ) : (
+                  <p className="rounded-lg bg-warn-tint px-3 py-2.5 text-[13px] text-warn">
+                    This sheet&apos;s name matches no character page, so Player view can&apos;t show what your character knows. Ask the GM to
+                    create the page or fix the name on the sheet.
+                  </p>
                 )}
               </>
             )}
