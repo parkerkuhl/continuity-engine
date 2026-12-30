@@ -49,6 +49,7 @@ apps/web   (Next.js, M5)           ─┼─> packages/core ──> SQLite (bett
 | --- | --- |
 | `src/server.ts` | `createServer(engine)`: registers every tool (26: the SPEC's 24, `who_knows`, `amend_log`, `refresh_voice`, `save_passage` and `edit_ruling` included, plus `read_timeline` and `write_timeline`) with Zod input schemas; keeps one open session per campaign |
 | `src/render.ts` | Compact Markdown for each result; secrets go in a final `GM ONLY` block. Replies carry no `structuredContent`: Claude's clients show the model that instead of the text |
+| `src/scene-writer.ts` | `write_scene` (optional, not in the SPEC yet): GLM 5.2 plans, writes and checks a scene from the GM's brief. Listed only when the host passes a `writer`; see `docs/scene-writer.md` |
 | `src/index.ts` | stdio entry point (`CONTINUITY_DB`, default `~/.continuity-engine/continuity.db`) |
 | `build.mjs` | esbuild bundle to `dist/bin/server.js`, migrations copied to `dist/drizzle` |
 | `README.md` | Build and Claude Desktop setup |

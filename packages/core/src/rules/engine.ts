@@ -1120,6 +1120,23 @@ export class RulesEngine {
     return out;
   }
 
+  /**
+   * Wording in a scene brief that repeats something the PC doesn't know about a page in the scene (MCP `write_scene`):
+   * the prose writer sees the whole brief, so such a line could end up in front of the player. Reads only.
+   */
+  async briefLeaks(input: { sessionId: string; pages: string[]; text: string }): Promise<Result<ContinuityCheck[]>> {
+    const open = await this.openSession(input.sessionId);
+    if (!open.ok) return open;
+    const { campaign } = open.value;
+    const pages: Entity[] = [];
+    for (const name of input.pages) {
+      const r = await this.storage.resolveEntity(campaign.worldId, name, { campaignId: campaign.id });
+      if (r.status === "resolved" && !pages.some((p) => p.id === r.entity.id)) pages.push(r.entity);
+    }
+    const pcId = (await this.pcEntity(campaign))?.id ?? null;
+    return ok(await this.leakChecks(campaign, pages, [{ label: "The brief", text: input.text }], new Set(), pcId));
+  }
+
   /** Every term on the world's Glossary page, with this campaign's sections when given (secret ones marked). */
   async glossary(worldId: string, campaignId: string | null): Promise<GlossaryTerm[]> {
     const e = await this.storage.getEntityBySlug(worldId, GLOSSARY_SLUG);
