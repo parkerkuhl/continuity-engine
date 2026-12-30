@@ -4,6 +4,7 @@
  *
  * The prompts were tested in Parker's AI-Model repo (`tools/play_story.py`, `training/prompts/plan-scene.md`).
  */
+import { containsPhrase, sharedPhrases } from "@continuity/core";
 import { z } from "zod";
 
 export const WRITER_MODEL = "z-ai/glm-5.2";
@@ -15,6 +16,12 @@ const TOTAL_MS = 210_000;
 const CORRECTION_MS = 80_000;
 /** The scene itself is always given at least this long: planning stops early enough to leave it. */
 const WRITE_MS = 110_000;
+/** GLM comes back well under the length it is asked for, so it is asked for more. */
+const ASK_FOR = 1.25;
+/** Under this share of the length asked for, a scene is too short. */
+const TOO_SHORT = 0.75;
+/** This many words in a row from the voice sample or a voice card count as copied. */
+const COPIED_WORDS = 5;
 
 const text = z.string().trim().min(1);
 
@@ -117,8 +124,11 @@ List only problems that would confuse a player or break a later turn:
 - a lasting fact the brief doesn't give (who owns something, a reason, a history), stated as true
 - the player's character says, decides or does something important that the input didn't ask for
 - a name for a person, place, company or thing that the brief doesn't give, unless its Invention section allows names
+- a body, number or position that doesn't add up. Count again: two fingers missing from a hand leaves three
 - a private fact stated or hinted at
 - something from "Already used" used again
+
+Length is checked elsewhere: never list it.
 
 Then keep the notes up to date from this scene alone:
 - "settled": concrete details a later turn could contradict, such as where objects and people are, who holds what, amounts, looks. Short. At most 5.
@@ -168,6 +178,30 @@ export function briefProblems(b: SceneBrief): string[] {
   if (b.player && !b.present.includes(b.player.character)) out.push(`player.character "${b.player.character}" isn't in present`);
   if (b.player && b.person === "second" && b.player.character !== b.viewpoint) out.push("in second person, the viewpoint must be the player's character");
   return out;
+}
+
+const NOT_NAMES = new Set("I God Lord Lady Sir Madam Ma'am Miss Mister Mr Mrs Ms Dr Mom Mum Mama Mother Dad Da Papa Father Gran Grandma Grandpa Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December Christmas".split(" "));
+
+/** Slips that code finds more surely than the editor does: copied sample wording and made-up names. */
+export function sceneSlips(b: SceneBrief, scene: string): string[] {
+  const out: string[] = [];
+  const story = renderBrief({ ...b, voice: { description: "-", avoid: [] } });
+  for (const run of sharedPhrases(scene, [b.voice.description, b.voice.sample ?? ""], COPIED_WORDS)) {
+    if (!containsPhrase(story, run)) out.push(`"${run}" is copied from the voice notes. Say something new in its place`);
+  }
+  if (b.invention !== "open") {
+    const known = new Set(renderBrief(b).toLowerCase().match(/[\p{L}]+/gu));
+    // A capital after a lowercase word or a comma is a name; one that opens a sentence or a line of speech may not be.
+    const names = [...scene.matchAll(/(?<=[\p{Ll}\d],? )(\p{Lu}[\p{L}]+(?:['’]\p{L}+)?)/gu)].map((m) => m[1]!.replace(/['’]s$/, "")).filter((n) => !NOT_NAMES.has(n) && !known.has(n.toLowerCase()));
+    for (const n of new Set(names)) out.push(`"${n}" is a made-up name. Leave it out or say it without a name`);
+  }
+  return out;
+}
+
+/** What to tell the writer about a scene cut short. The GM never hears of it: a short scene is fine to post, and padding it isn't. */
+export function tooShort(b: SceneBrief, scene: string): string[] {
+  const n = wordCount(scene);
+  return n < b.target_words * TOO_SHORT ? [`the scene has ${n} words and should have about ${b.target_words}. Give the beats more speech and small action; add no new events`] : [];
 }
 
 export interface WrittenScene {
@@ -249,18 +283,19 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     }
 
     const shown = renderBrief(brief);
+    const asked: SceneBrief = { ...brief, target_words: Math.round((brief.target_words * ASK_FOR) / 10) * 10 };
     let planned: SceneBrief | null = null;
     try {
       planned = await twice(WRITE_MS, async (ms) => {
-        const p = Plan.parse(json((await call([{ role: "system", content: PLAN }, { role: "user", content: shown }], "low", ms, true)).text));
+        const p = Plan.parse(json((await call([{ role: "system", content: PLAN }, { role: "user", content: renderBrief(asked) }], "low", ms, true)).text));
         // The brief's own facts are kept, so one marked private stays marked.
-        return { ...brief, beats: p.beats, ...(brief.player && { player: { ...brief.player, input: p.input?.trim() || brief.player.input } }) };
+        return { ...asked, beats: p.beats, ...(brief.player && { player: { ...brief.player, input: p.input?.trim() || brief.player.input } }) };
       });
     } catch (e) {
       if (e instanceof WriterError) throw e; // otherwise a scene without a plan is better than no scene
     }
 
-    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: planned ? renderBrief(planned) : shown }];
+    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: renderBrief(planned ?? asked) }];
     const write = (from: Message[], keep: number) =>
       twice(keep, async (ms) => {
         const r = await call(from, "medium", ms, false);
@@ -274,21 +309,29 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
 
     let scene = await write(messages, 30_000);
     let notes = await look(scene);
+    let problems = [...sceneSlips(brief, scene), ...(notes?.problems ?? [])];
     let corrected = false;
-    if (notes?.problems.length && left() > CORRECTION_MS) {
+    const short = tooShort(brief, scene);
+    if ((problems.length || short.length) && left() > CORRECTION_MS) {
       try {
-        const again = await write([...messages, { role: "assistant", content: scene }, { role: "user", content: correct(notes.problems) }], 30_000);
+        const again = await write([...messages, { role: "assistant", content: scene }, { role: "user", content: correct([...problems, ...short]) }], 30_000);
         // A correction that lost a third of the scene isn't a correction.
         if (wordCount(again) > wordCount(scene) * 0.66) {
-          scene = again;
-          corrected = true;
-          notes = await look(scene);
+          const after = await look(again);
+          const still = [...sceneSlips(brief, again), ...(after?.problems ?? [])];
+          // Nor is one that broke more than it fixed.
+          if (still.length <= problems.length) {
+            scene = again;
+            corrected = true;
+            notes = after;
+            problems = still;
+          }
         }
       } catch {
         // The first scene still stands, with its problems listed.
       }
     }
-    return { scene, problems: notes?.problems ?? null, settled: notes?.settled ?? [], used: notes?.used ?? [], planned: !!planned, corrected, cost };
+    return { scene, problems: notes || problems.length ? problems : null, settled: notes?.settled ?? [], used: notes?.used ?? [], planned: !!planned, corrected, cost };
   };
 }
 
@@ -303,7 +346,7 @@ export function renderWritten(w: WrittenScene): string {
         : "The editor found no problems.";
   return [
     `# Scene\n\n${w.scene}`,
-    `---\n\n# For the GM (don't show)\n\nPost the scene above word for word as your reply. Don't polish, shorten or add to it.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
+    `---\n\n# For the GM (don't show)\n\nBefore posting, read the scene once against the pages of everyone in it and your brief: bodies and injuries, numbers, names, who holds what, what each person knows. Fix a wrong fact with the smallest change that works. Otherwise post it word for word as your reply: don't polish, shorten or add to it.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
     `## Check\n${check}`,
     `## Settled details (log what lasts; pass these in \`settled\` next time)\n${list(w.settled)}`,
     `## Already used (pass these in \`used\` next time)\n${list(w.used)}`,
