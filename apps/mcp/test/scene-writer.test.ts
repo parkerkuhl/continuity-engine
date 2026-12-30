@@ -145,7 +145,7 @@ describe("write_scene", () => {
     const r = await call("write_scene", { ...FIELDS, campaign_id: c });
     expect(r.text).toContain("Ana shakes her head.");
     const text = renderBrief(seen[0]!);
-    for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "Ana: Says aye."]) expect(text).toContain(t);
+    for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "never reuse it", "Ana: Says aye."]) expect(text).toContain(t);
     expect(text).not.toContain("north gate");
   });
 

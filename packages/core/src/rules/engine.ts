@@ -1045,12 +1045,13 @@ export class RulesEngine {
    * place, or the last logged scene's when none is open. Records no reads and writes no content: it stamps the call on
    * that scene (`voiceRefreshes`, bookkeeping without a `versions` row) so GM health and log_scene can show it ran.
    */
-  async refreshVoice(input: { sessionId: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
+  async refreshVoice(input: { sessionId: string; count?: boolean }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
     const latest = (await this.storage.getLatestScene(campaign.id)) ?? null;
-    const scene = latest ? await this.storage.noteVoiceRefresh(latest.id) : null;
+    // write_scene reads the voice for another model; that isn't the GM refreshing it.
+    const scene = latest && input.count !== false ? await this.storage.noteVoiceRefresh(latest.id) : latest;
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
     const ids = scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
     const entities: EntityContext[] = [];

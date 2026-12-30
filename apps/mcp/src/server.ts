@@ -879,7 +879,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
             const s = await session(campaign_id);
             if (!s.ok) return refused(s.refusal);
             sessionId = s.value;
-            const r = await engine.refreshVoice({ sessionId });
+            const r = await engine.refreshVoice({ sessionId, count: false });
             if (!r.ok) return refused(r.refusal);
             const { voice: own, voiceCards } = r.value.beforeYouWrite;
             const profile = (await engine.storage.getVoiceAnchor(campaign_id))?.profileMd;
@@ -891,7 +891,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
               };
             }
             if (voice && voiceCards.length) {
-              voice = { ...voice, description: `${voice.description}\n\nHow each person speaks:\n${voiceCards.map((c) => `- ${c.entity.name}: ${c.body}`).join("\n")}` };
+              voice = { ...voice, description: `${voice.description}\n\nHow each person speaks (a sample line shows the manner; never reuse it or its joke):\n${voiceCards.map((c) => `- ${c.entity.name}: ${c.body}`).join("\n")}` };
             }
           }
           if (!voice) return refused({ rule: "invalid", message: campaign_id ? "This campaign has no voice sample yet. Pass voice, or store one with set_voice_anchor." : "Pass voice, or the campaign_id whose voice to use." });
