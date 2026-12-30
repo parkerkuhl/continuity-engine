@@ -80,6 +80,27 @@ create policy "images: add own" on storage.objects for insert to authenticated
 
 Files are never updated or deleted (an older page version can point at an older image), so no update or delete policy.
 
+## Backups
+
+Once a day (`apps/web/vercel.json`), Vercel calls `/cron/backup`, which exports every world and campaign as Markdown and
+commits the files to a **private** GitHub repository when something changed. The free Supabase plan has no backups to
+download, and it pauses a project after a quiet week; the daily export also counts as activity.
+
+Off until these are set in Vercel (Production). Redeploy after adding them.
+
+| Variable | Value |
+| --- | --- |
+| `BACKUP_GITHUB_REPO` | `owner/name` of a private repository made with a README. A public one is refused: the files hold GM secrets |
+| `BACKUP_GITHUB_TOKEN` | A fine-grained GitHub token for that repository only, with Contents: Read and write (secret) |
+| `CRON_SECRET` | A long random string. Vercel sends it with each scheduled call (secret) |
+
+- **Restore:** in the backup repository, open `<world>/world` or `<world>/campaigns/<campaign>`, zip what's inside, and use Import
+  on the home page. A campaign's folder includes its world.
+- **Older days:** each change is a commit, so any earlier day can be downloaded from the repository's history.
+- **Not included:** page history (`versions`), image files, accounts and connector sign-ins.
+- **Check it:** `curl -H "Authorization: Bearer $CRON_SECRET" <production URL>/cron/backup` runs one now and answers with the
+  number of files, or 500 and the reason. Scheduled runs show in Vercel's logs. Nothing alerts you when a run fails.
+
 ## Adding the connector in Claude
 
 Settings, Connectors, Add custom connector, URL `<production URL>/mcp`. Claude registers itself, opens the
