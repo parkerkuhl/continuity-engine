@@ -29,6 +29,7 @@
   },
   "exports": {
     "./server": "./src/server.ts",
-    "./render": "./src/render.ts"
+    "./render": "./src/render.ts",
+    "./scene-writer": "./src/scene-writer.ts"
   }
 }

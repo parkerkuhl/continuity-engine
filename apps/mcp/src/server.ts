@@ -27,6 +27,7 @@ import {
 } from "@continuity/core";
 import { z } from "zod";
 import * as md from "./render";
+import { briefProblems, renderBrief, renderWritten, sceneInput, SceneVoice, type SceneWriter } from "./scene-writer";
 
 export const VERSION = "0.1.0";
 
@@ -65,6 +66,8 @@ const campaignId = z.string().describe("campaign_id from list_worlds or create_c
 export interface ServerOptions {
   /** Remote (streamable HTTP) servers are rebuilt per request, so open sessions are looked up in storage. */
   stateless?: boolean;
+  /** Writes scene prose with another model (`write_scene`). The tool exists only when this is given. */
+  writer?: SceneWriter;
 }
 
 export function createServer(engine: RulesEngine, opts: ServerOptions = {}): McpServer {
@@ -846,6 +849,54 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
         return reply(md.renderTimelineWritten(r.value), { entry_id: r.value.id, status: r.value.removed ? "removed" : "confirmed" });
       })(),
   );
+
+  const { writer } = opts;
+  if (writer) {
+    server.registerTool(
+      "write_scene",
+      {
+        title: "Write scene",
+        description:
+          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself, and post the scene that comes back word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice cards and avoid list are added for you, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
+        inputSchema: { campaign_id: campaignId.optional(), voice: SceneVoice.optional().describe("needed without campaign_id; with it, replaces the campaign's own voice"), ...sceneInput },
+      },
+      ({ campaign_id, voice: given, ...scene }) =>
+        guard(async () => {
+          let voice = given;
+          let sessionId: string | null = null;
+          if (campaign_id) {
+            const s = await session(campaign_id);
+            if (!s.ok) return refused(s.refusal);
+            sessionId = s.value;
+            const r = await engine.refreshVoice({ sessionId });
+            if (!r.ok) return refused(r.refusal);
+            const { voice: own, voiceCards } = r.value.beforeYouWrite;
+            const profile = (await engine.storage.getVoiceAnchor(campaign_id))?.profileMd;
+            if (!voice && own) {
+              voice = {
+                description: [profile, own.interiorLevel && `Interior level: ${own.interiorLevel}`, ...own.voiceRulings.map((v) => v.text)].filter(Boolean).join("\n") || "Match the voice sample.",
+                ...(own.sample.trim() && { sample: own.sample }),
+                avoid: [...own.avoid, ...own.habits],
+              };
+            }
+            if (voice && voiceCards.length) {
+              voice = { ...voice, description: `${voice.description}\n\nHow each person speaks:\n${voiceCards.map((c) => `- ${c.entity.name}: ${c.body}`).join("\n")}` };
+            }
+          }
+          if (!voice) return refused({ rule: "invalid", message: campaign_id ? "This campaign has no voice sample yet. Pass voice, or store one with set_voice_anchor." : "Pass voice, or the campaign_id whose voice to use." });
+          const brief = { ...scene, voice };
+          const problems = briefProblems(brief);
+          if (sessionId) {
+            const leaks = await engine.briefLeaks({ sessionId, pages: [...scene.present, scene.place], text: renderBrief({ ...brief, voice: { description: "-", avoid: [] }, previous_text: undefined }) });
+            if (!leaks.ok) return refused(leaks.refusal);
+            problems.push(...leaks.value.map((l) => `${l.text.split(", which the PC doesn't know")[0]}, which the PC doesn't know. Say only what they could notice; if they do know it, record that in the wiki first`));
+          }
+          if (problems.length) return refused({ rule: "invalid", message: `Nothing was sent to the writer. Fix the brief: ${problems.join("; ")}.` });
+          const written = await writer(brief);
+          return reply(renderWritten(written), { problems: written.problems?.length ?? null, corrected: written.corrected, cost_usd: Number(written.cost.toFixed(4)) });
+        })(),
+    );
+  }
 
   return server;
 }

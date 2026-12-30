@@ -8,13 +8,14 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { openRouterWriter } from "./scene-writer";
 import { createServer } from "./server";
 
 const dbPath = process.env.CONTINUITY_DB || join(homedir(), ".continuity-engine", "continuity.db");
 mkdirSync(dirname(dbPath), { recursive: true });
 
 const storage = SqliteStorage.open(dbPath);
-const server = createServer(new RulesEngine(storage));
+const server = createServer(new RulesEngine(storage), process.env.OPENROUTER_API_KEY ? { writer: openRouterWriter(process.env.OPENROUTER_API_KEY) } : {});
 await server.connect(new StdioServerTransport());
 console.error(`continuity-engine MCP server ready (database: ${dbPath})`);
 
