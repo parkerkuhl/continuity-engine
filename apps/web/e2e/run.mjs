@@ -178,7 +178,7 @@ try {
     await shot("05-edit-confirm");
     await page.getByRole("radio", { name: "Change from now on" }).check();
     await page.getByRole("button", { name: "Save edit" }).click();
-    await page.getByText("The section is now locked against AI edits.").waitFor();
+    await page.getByText("The section is now locked against AI edits").waitFor();
     const wants = page.locator("section", { has: page.getByRole("heading", { name: "Wants" }) });
     expect((await wants.innerText()).includes("locked"), "no lock badge after editing");
 
@@ -295,7 +295,7 @@ try {
     await c.close();
     expect(opened.text.includes("voice anchor (write against the new version"), "the voice edit isn't in the change feed");
     expect(ctx.text.includes("> Snow fell on the Black Wall, and nobody counted it."), `get_context lacks the new sample:\n${ctx.text.slice(0, 1200)}`);
-    expect(ctx.text.includes("Avoid: neat closing lines; epigrams"), "get_context lacks the avoid list");
+    expect(/Avoid these phrases: [^\n]*neat closing lines/.test(ctx.text) && /Avoid these habits: [^\n]*epigrams/.test(ctx.text), "get_context lacks the avoid list");
   });
 
   await check("Auto-refresh: a scene Claude logs shows up in the open review queue without a reload", async () => {
