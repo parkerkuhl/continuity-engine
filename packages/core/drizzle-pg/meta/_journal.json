@@ -85,6 +85,13 @@
       "when": 1797274075542,
       "tag": "0011_world_deleted",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797275438135,
+      "tag": "0012_scene_voice_refreshes",
+      "breakpoints": true
     }
   ]
 }
