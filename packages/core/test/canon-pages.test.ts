@@ -90,6 +90,8 @@ describe("refresh_voice bookkeeping", () => {
     if (!a.ok || !b.ok) throw new Error("refresh refused");
     expect(a.value.scene!.voiceRefreshes).toHaveLength(1);
     expect(b.value.scene!.voiceRefreshes).toHaveLength(2);
+    // write_scene reads the voice for another model, which isn't the GM refreshing it
+    expect((await g.engine.refreshVoice({ sessionId: g.sessionId, count: false })).ok).toBe(true); // the logged count below stays 2
     expect((await g.storage.listVersions({})).length).toBe(versions);
 
     const logged = await g.engine.logScene({ sessionId: g.sessionId, summary: "They meet.", present: ["Gail", "Dancer"], updates: [] });

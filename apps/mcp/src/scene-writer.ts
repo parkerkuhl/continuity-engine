@@ -116,6 +116,7 @@ List only problems that would confuse a player or break a later turn:
 - anything that contradicts the brief, the previous text or the notes, or can't physically happen
 - a lasting fact the brief doesn't give (who owns something, a reason, a history), stated as true
 - the player's character says, decides or does something important that the input didn't ask for
+- a name for a person, place, company or thing that the brief doesn't give, unless its Invention section allows names
 - a private fact stated or hinted at
 - something from "Already used" used again
 
