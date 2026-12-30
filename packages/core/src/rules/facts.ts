@@ -10,6 +10,12 @@ import { ok, refuse, type Result } from "./result";
 
 export const factFields = (type: EntityType): readonly FactField[] => FACT_FIELDS[type];
 
+/** Whether a stored fact still makes sense on a page of `type`: the field exists there, and a choice is one of its choices. */
+export function factFits(type: EntityType, fact: Pick<Fact, "field" | "value">): boolean {
+  const field = FACT_FIELDS[type].find((f) => f.key === fact.field);
+  return !!field && (field.kind !== "choice" || field.choices!.includes(fact.value));
+}
+
 /** The facts that apply in a campaign (or the world, with null): campaign values win over world values. */
 export function effectiveFacts(entity: Pick<Entity, "facts" | "type">, campaignId: string | null): Fact[] {
   const out: Fact[] = [];

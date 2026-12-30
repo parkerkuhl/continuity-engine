@@ -59,6 +59,7 @@ import type {
   Campaign,
   Entity,
   EntityPage,
+  EntityPatch,
   NewUpdate,
   Ruling,
   RulingPatch,
@@ -72,7 +73,7 @@ import type {
   WriteMeta,
 } from "../storage/types";
 import { assembleEntityContext, shortContext, type EntityContext } from "./precedence";
-import { describeFacts, effectiveFacts, mergeFacts } from "./facts";
+import { describeFacts, effectiveFacts, factFits, mergeFacts } from "./facts";
 import { TIMELINE_SLUG, timelineLines } from "./timeline";
 import { ok, refuse, type Refusal, type Result } from "./result";
 
@@ -2591,6 +2592,11 @@ export class RulesEngine {
     );
   }
 
+  /**
+   * A user edit to a page's own fields. A new name keeps the old one as an alias and leaves the slug alone, so
+   * links, tags, agendas and the page's address go on working; a name another page answers to is refused. A new
+   * type drops the quick facts it has no field for (the version keeps them, so a restore brings them back).
+   */
   async userEditEntity(input: {
     entityId: string;
     patch: { name?: string; aliases?: string[]; summary?: string; source?: Entity["source"]; type?: Entity["type"] };
@@ -2608,7 +2614,34 @@ export class RulesEngine {
     if (factChange && !EditKind.safeParse(input.editKind).success) {
       return refuse("edit_kind_required", "Choose whether this edit is a retcon (always true) or a change from now on (forward).");
     }
-    return ok(await this.storage.updateEntity(entity.id, input.patch, { author: "user", editKind: input.editKind ?? null, reason: input.reason ?? null }));
+    const patch: EntityPatch = { ...input.patch };
+    if (patch.name !== undefined) {
+      patch.name = patch.name.replace(/\s+/g, " ").trim();
+      if (!slugify(patch.name)) return refuse("invalid", "A page needs a name.");
+      if (patch.name !== entity.name) {
+        // A world page shows in every campaign, so its name must be free in each of them too.
+        const layers = entity.campaignId ? [entity.campaignId] : [null, ...(await this.storage.listCampaigns(entity.worldId)).map((c) => c.id)];
+        for (const layer of layers) {
+          const r = await this.storage.resolveEntity(entity.worldId, patch.name, { campaignId: layer });
+          const other = r.status === "resolved" ? r.entity : r.status === "ambiguous" ? r.candidates.find((e) => e.id !== entity.id) : null;
+          if (other && other.id !== entity.id) return refuse("duplicate", `"${patch.name}" already names ${other.name}. Pick another name.`, { ref: other.slug });
+        }
+        const key = slugify(patch.name);
+        patch.aliases = [...(patch.aliases ?? entity.aliases).filter((a) => slugify(a) !== key)];
+        if (slugify(entity.name) !== key && !patch.aliases.some((a) => slugify(a) === slugify(entity.name))) patch.aliases.push(entity.name);
+      }
+    }
+    if (patch.type !== undefined && patch.type !== entity.type) {
+      if (!EntityType.safeParse(patch.type).success) return refuse("invalid", `Unknown page type "${patch.type}".`);
+      if (entity.type === "character") {
+        for (const c of await this.storage.listCampaigns(entity.worldId)) {
+          if ((await this.pcEntity(c))?.id === entity.id) return refuse("invalid", `${entity.name} is the player character in ${c.name}, so the page has to stay a character.`);
+        }
+      }
+      const type = patch.type;
+      patch.facts = entity.facts.filter((f) => factFits(type, f));
+    }
+    return ok(await this.storage.updateEntity(entity.id, patch, { author: "user", editKind: input.editKind ?? null, reason: input.reason ?? null }));
   }
 
   /**
@@ -2761,11 +2794,41 @@ export class RulesEngine {
     if (!u) return refuse("not_found", `No update ${updateId}.`);
     if (u.status !== "proposed") return refuse("invalid", `Update #${u.seq} is ${u.status}, not proposed.`);
     const confirmed = await this.storage.updateUpdate(u.id, { status: "confirmed" }, { author: "user", reason: "approved" });
-    if (u.supersedesId) {
-      const old = await this.storage.getUpdate(u.supersedesId);
-      if (old && old.status === "confirmed") await this.storage.updateUpdate(old.id, { status: "superseded" }, { author: "user", reason: `superseded by #${u.seq}` });
-    }
+    await this.supersedeOld(u);
     return ok(confirmed);
+  }
+
+  /** The update a newly confirmed one replaces, if any, becomes `superseded`. */
+  private async supersedeOld(u: Update): Promise<void> {
+    const old = u.supersedesId ? await this.storage.getUpdate(u.supersedesId) : null;
+    if (old?.status === "confirmed") await this.storage.updateUpdate(old.id, { status: "superseded" }, { author: "user", reason: `superseded by #${u.seq}` });
+  }
+
+  /**
+   * The user takes back a confirmed update: it never happened, so it becomes `retconned` and leaves the GM's
+   * context. The update it had replaced stands again, unless another confirmed update replaces that one too.
+   */
+  async userUndoUpdate(updateId: string): Promise<Result<{ update: Update; restored: Update | null }>> {
+    const u = await this.storage.getUpdate(updateId);
+    if (!u) return refuse("not_found", `No update ${updateId}.`);
+    if (u.status !== "confirmed") return refuse("invalid", `Update #${u.seq} is ${u.status}, not confirmed.`);
+    const update = await this.storage.updateUpdate(u.id, { status: "retconned" }, { author: "user", editKind: "retcon", reason: "undone by the user" });
+    const old = u.supersedesId ? await this.storage.getUpdate(u.supersedesId) : null;
+    let restored: Update | null = null;
+    if (old?.status === "superseded" && !(await this.storage.listUpdates(u.campaignId, { status: ["confirmed"] })).some((x) => x.supersedesId === old.id)) {
+      restored = await this.storage.updateUpdate(old.id, { status: "confirmed" }, { author: "user", editKind: "retcon", reason: `#${u.seq} undone, so #${old.seq} stands again` });
+    }
+    return ok({ update, restored });
+  }
+
+  /** The user brings back an update that was undone, retracted or rejected: it is confirmed again. */
+  async userBringBackUpdate(updateId: string): Promise<Result<Update>> {
+    const u = await this.storage.getUpdate(updateId);
+    if (!u) return refuse("not_found", `No update ${updateId}.`);
+    if (u.status !== "retconned" && u.status !== "rejected") return refuse("invalid", `Update #${u.seq} is ${u.status}; only an undone or rejected update can be brought back.`);
+    const back = await this.storage.updateUpdate(u.id, { status: "confirmed" }, { author: "user", editKind: "retcon", reason: "brought back by the user" });
+    await this.supersedeOld(u);
+    return ok(back);
   }
 
   /** Reject, or mark retconned. Nothing is deleted: the update stays as a record. */
@@ -2783,7 +2846,10 @@ export class RulesEngine {
     return ok(await this.storage.updateCampaign(campaignId, { approvalMode: mode, ...(policy && { severityPolicy: policy }) }, { author: "user" }));
   }
 
-  /** The spoiler toggle. It only changes what the web app shows; Claude always reads the GM view. */
+  /**
+   * The spoiler setting Claude is told about (it always reads the GM view). What a screen shows is decided per
+   * device by the web app; `WebViews.scope` falls back to this only when it isn't told.
+   */
   async setSpoilers(campaignId: string, on: boolean): Promise<Result<Campaign>> {
     const c = await this.storage.getCampaign(campaignId);
     if (!c) return refuse("not_found", `No campaign ${campaignId}.`);
@@ -2791,16 +2857,20 @@ export class RulesEngine {
     return ok(await this.storage.updateCampaign(campaignId, { spoilersOn: on }, { author: "user", reason: on ? "spoilers on" : "spoilers off" }));
   }
 
-  /** Edit a proposed update in the review queue before approving it. */
-  async userEditUpdate(updateId: string, patch: { body?: string; severity?: Update["severity"] }): Promise<Result<Update>> {
+  /** Edit a proposed update before approving it, or correct a confirmed one; a confirmed one's new text needs an edit kind. */
+  async userEditUpdate(updateId: string, patch: { body?: string; severity?: Update["severity"]; editKind?: "retcon" | "forward" }): Promise<Result<Update>> {
     const u = await this.storage.getUpdate(updateId);
     if (!u) return refuse("not_found", `No update ${updateId}.`);
-    if (u.status !== "proposed") return refuse("invalid", `Update #${u.seq} is ${u.status}; only proposed updates can be edited here.`);
+    if (u.status !== "proposed" && u.status !== "confirmed") return refuse("invalid", `Update #${u.seq} is ${u.status}; only proposed and confirmed updates can be edited.`);
     if (patch.body !== undefined && !patch.body.trim()) return refuse("invalid", "An update needs some text.");
     if (patch.severity && !Severity.safeParse(patch.severity).success) return refuse("invalid", "Severity is minor or major.");
     if (patch.severity === "minor" && FORCED_MAJOR_TYPES.has(u.type)) return refuse("invalid", `A ${u.type} update is always major.`);
+    const confirmed = u.status === "confirmed";
+    if (confirmed && patch.body !== undefined && !sameText(patch.body, u.bodyMd) && !EditKind.safeParse(patch.editKind).success) {
+      return refuse("edit_kind_required", "Choose whether this edit is a retcon (always true) or a change from now on (forward).");
+    }
     return ok(
-      await this.storage.updateUpdate(u.id, { ...(patch.body !== undefined && { bodyMd: patch.body }), ...(patch.severity && { severity: patch.severity }) }, { author: "user", reason: "edited in review" }),
+      await this.storage.updateUpdate(u.id, { ...(patch.body !== undefined && { bodyMd: patch.body }), ...(patch.severity && { severity: patch.severity }) }, { author: "user", editKind: (confirmed && patch.editKind) || null, reason: confirmed ? "edited after it was confirmed" : "edited in review" }),
     );
   }
 

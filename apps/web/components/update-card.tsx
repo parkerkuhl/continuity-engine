@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { UpdateView } from "@continuity/core";
-import { approveUpdate, editUpdate, rejectUpdate } from "@/app/actions";
+import { approveUpdate, bringBackUpdate, editUpdate, rejectUpdate, undoUpdate } from "@/app/actions";
 import { ActionForm } from "./action-form";
 import { LockIcon } from "./icons";
 import { ago } from "@/lib/format";
@@ -123,6 +123,34 @@ export function RejectButton({ v, path, label = "Reject", primary }: { v: Update
     </ActionForm>
   );
 }
+
+/** Take back a confirmed update. One click, because Bring back undoes it. */
+export function UndoButton({ v, path }: { v: UpdateView; path: string }) {
+  return (
+    <ActionForm action={undoUpdate}>
+      <input type="hidden" name="updateId" value={v.update.id} />
+      <input type="hidden" name="path" value={path} />
+      <button className="btn-danger btn-sm" title="It never happened: the GM stops using it. You can bring it back." aria-label={`Undo update #${v.update.seq}`}>
+        Undo
+      </button>
+    </ActionForm>
+  );
+}
+
+export function BringBackButton({ v, path }: { v: UpdateView; path: string }) {
+  return (
+    <ActionForm action={bringBackUpdate}>
+      <input type="hidden" name="updateId" value={v.update.id} />
+      <input type="hidden" name="path" value={path} />
+      <button className="btn btn-sm" title="Confirm it again, so the GM uses it" aria-label={`Bring back update #${v.update.seq}`}>
+        Bring back
+      </button>
+    </ActionForm>
+  );
+}
+
+/** Editing a confirmed update changes canon, so saving asks how the GM should treat it. */
+export const correctProps = (v: UpdateView, path: string, page: string) => ({ ...editProps(v, path), confirm: `${page} · update #${v.update.seq}` });
 
 export const editProps = (v: UpdateView, path: string) => ({
   action: editUpdate,

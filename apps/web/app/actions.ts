@@ -8,7 +8,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { app, campaignScope, isRemote, keptCookie, reviewedCookie, WORLD_SPOILERS_COOKIE } from "@/lib/server";
+import { app, campaignScope, gmViewCookie, isRemote, keptCookie, reviewedCookie, WORLD_SPOILERS_COOKIE } from "@/lib/server";
 import type { ActionState } from "@/components/action-form";
 import { prepareUpload } from "@/lib/files";
 import { currentAccount } from "@/lib/auth";
@@ -36,13 +36,25 @@ const accountId = async () => (isRemote() ? ((await currentAccount())?.id ?? nul
 
 // ---------------- spoilers ----------------
 
+/** GM view lasts this long on a device, then player view comes back. */
+const GM_VIEW_SECONDS = 60 * 60 * 12;
+const gmView = async (cookie: string, on: boolean) => {
+  const jar = await cookies();
+  if (on) jar.set(cookie, "on", { path: "/", sameSite: "lax", maxAge: GM_VIEW_SECONDS });
+  else jar.delete(cookie);
+};
+
+/** What this device shows is a cookie. The campaign's own flag is what the GM is told ("Spoilers: on"); it follows the last switch. */
 export async function setCampaignSpoilers(f: FormData) {
-  await (await app()).engine.setSpoilers(req(f, "campaignId"), str(f, "on") === "1");
+  const campaignId = req(f, "campaignId");
+  const on = str(f, "on") === "1";
+  const r = await (await app()).engine.setSpoilers(campaignId, on);
+  if (r.ok) await gmView(gmViewCookie(campaignId), on);
   revalidatePath("/", "layout");
 }
 
 export async function setWorldSpoilers(f: FormData) {
-  (await cookies()).set(WORLD_SPOILERS_COOKIE, str(f, "on") === "1" ? "on" : "off", { path: "/", sameSite: "lax" });
+  await gmView(WORLD_SPOILERS_COOKIE, str(f, "on") === "1");
   revalidatePath("/", "layout");
 }
 
@@ -192,6 +204,24 @@ export async function editSummary(_: ActionState, f: FormData): Promise<ActionSt
   });
   if (!r.ok) return r.refusal.rule === "stale" ? { ...fail(r.refusal.message), stale: true } : fail(r.refusal.message);
   return done(f, `Summary saved as ${kind === "retcon" ? "a retcon" : "a change from now on"}.`);
+}
+
+const TYPES = ["character", "place", "faction", "item", "event", "concept", "rule"] as const;
+
+/** Rename a page or change its type. The engine keeps the old name as an alias and the page's address. */
+export async function editIdentity(_: ActionState, f: FormData): Promise<ActionState> {
+  const { engine } = await app();
+  const entity = await engine.storage.getEntity(req(f, "entityId"));
+  if (!entity) return fail("That page isn't here any more.");
+  const name = req(f, "name").trim();
+  const type = TYPES.find((t) => t === str(f, "type"));
+  const patch = { ...(name !== entity.name && { name }), ...(type && type !== entity.type && { type }) };
+  if (!Object.keys(patch).length) return fail("Nothing changed.");
+  const kind = editKind(f);
+  const r = await engine.userEditEntity({ entityId: entity.id, patch, ...(kind && { editKind: kind }) });
+  if (!r.ok) return fail(r.refusal.message);
+  const lost = entity.facts.length - r.value.facts.length;
+  return done(f, `Saved.${lost ? ` ${lost} quick fact${lost === 1 ? " that didn't fit was" : "s that didn't fit were"} taken off; Undo in History brings ${lost === 1 ? "it" : "them"} back.` : ""}`);
 }
 
 export async function editAliases(_: ActionState, f: FormData): Promise<ActionState> {
@@ -369,12 +399,27 @@ export async function rejectUpdate(_: ActionState, f: FormData): Promise<ActionS
 
 export async function editUpdate(_: ActionState, f: FormData): Promise<ActionState> {
   const severity = str(f, "severity");
+  const kind = editKind(f);
   const r = await (await app()).engine.userEditUpdate(req(f, "updateId"), {
     body: req(f, "body"),
     ...((severity === "minor" || severity === "major") && { severity }),
+    ...(kind && { editKind: kind }),
   });
   if (!r.ok) return fail(r.refusal.message);
-  return done(f, `Update #${r.value.seq} edited. It is still proposed.`);
+  return done(f, `Update #${r.value.seq} edited. It is still ${r.value.status}.`);
+}
+
+/** Take back a confirmed update (it becomes retconned); the one it had replaced stands again. */
+export async function undoUpdate(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userUndoUpdate(req(f, "updateId"));
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, `Update #${r.value.update.seq} undone.${r.value.restored ? ` #${r.value.restored.seq} stands again.` : ""}`);
+}
+
+export async function bringBackUpdate(_: ActionState, f: FormData): Promise<ActionState> {
+  const r = await (await app()).engine.userBringBackUpdate(req(f, "updateId"));
+  if (!r.ok) return fail(r.refusal.message);
+  return done(f, `Update #${r.value.seq} is confirmed again.`);
 }
 
 export async function approveAllMinor(_: ActionState, f: FormData): Promise<ActionState> {
@@ -457,7 +502,6 @@ export async function setApprovalMode(_: ActionState, f: FormData): Promise<Acti
 
 // ---------------- new page ----------------
 
-const TYPES = ["character", "place", "faction", "item", "event", "concept", "rule"] as const;
 const SOURCES = ["canon", "invention", "unverified"] as const;
 
 /** A page the user writes by hand (UX review #5): confirmed at once, then opened so they can fill in its sections. */

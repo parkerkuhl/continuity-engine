@@ -1,7 +1,7 @@
 import { APPROVAL_MODES } from "@/lib/format";
 import Link from "next/link";
 import { editVoiceAnchor, setApprovalMode, setCampaignSpoilers } from "@/app/actions";
-import { ActionForm } from "@/components/action-form";
+import { ActionForm, TapForm } from "@/components/action-form";
 import { PcSheetBody, cap, text } from "@/components/pc-sheet";
 import { chapterTag } from "@/components/update-card";
 import { FavoritePassages } from "@/components/favorite-passages";
@@ -196,13 +196,13 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
           </Card>
 
           <Card title="Spoilers">
-            <form action={setCampaignSpoilers} className="flex items-center justify-between gap-3">
+            <TapForm action={setCampaignSpoilers} className="flex items-center justify-between gap-3">
               <input type="hidden" name="campaignId" value={c.id} />
               <input type="hidden" name="on" value={scope.spoilers ? "0" : "1"} />
               <span>
                 Show GM notes and secret sections
                 <br />
-                <span className="text-[13px] text-muted">Off: you see only what {pcName ?? "the PC"} knows.</span>
+                <span className="text-[13px] text-muted">Off: you see only what {pcName ?? "the PC"} knows. This device only, and it turns itself off after 12 hours.</span>
               </span>
               <button
                 type="submit"
@@ -213,7 +213,7 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
               >
                 <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${scope.spoilers ? "left-[22px]" : "left-0.5"}`} />
               </button>
-            </form>
+            </TapForm>
             <div className="rounded-lg bg-canvas px-3 py-2.5 text-[13px] text-muted">
               {scope.spoilers ? "GM view: everything is showing, secrets included." : `Player view: only what ${pcName ?? "the PC"} knows is showing.`}
             </div>

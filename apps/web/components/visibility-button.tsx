@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { setSectionVisibility } from "@/app/actions";
+import { TapForm } from "./action-form";
 
 /**
  * "Make secret" saves at once. "Make public" asks first, because one stray click would show the player
@@ -30,10 +31,10 @@ export function VisibilityButton({ hidden, secret, heading }: { hidden: Record<s
   );
   if (!secret) {
     return tucked(
-      <form action={setSectionVisibility}>
+      <TapForm action={setSectionVisibility}>
         {fields}
         <button className="btn-ghost whitespace-nowrap text-muted">Make secret</button>
-      </form>,
+      </TapForm>,
     );
   }
   if (!asking) {
@@ -44,13 +45,13 @@ export function VisibilityButton({ hidden, secret, heading }: { hidden: Record<s
     );
   }
   return (
-    <form action={setSectionVisibility} role="group" aria-label={`Make ${heading} public?`} className="flex flex-wrap items-center gap-1.5 rounded-lg bg-warn-tint px-2 py-1 text-[13px]">
+    <TapForm action={setSectionVisibility} role="group" aria-label={`Make ${heading} public?`} className="flex flex-wrap items-center gap-1.5 rounded-lg bg-warn-tint px-2 py-1 text-[13px]">
       {fields}
       <span className="text-warn">The player will see “{heading}”.</span>
       <button className="btn-ghost">Make public</button>
       <button type="button" className="btn-ghost text-muted" onClick={() => setAsking(false)}>
         Cancel
       </button>
-    </form>
+    </TapForm>
   );
 }

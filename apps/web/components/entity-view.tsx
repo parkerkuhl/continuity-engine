@@ -1,19 +1,20 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { findToPcSection, findVoiceSection, toPcLabel, type Provenance, type Scope, type Version } from "@continuity/core";
+import { findToPcSection, findVoiceSection, toPcLabel, type Entity, type Provenance, type Scope, type Version } from "@continuity/core";
 import { redirect } from "next/navigation";
 import { addSection, approvePage, setSectionLock, editAliases, editSection, editSummary, markCanon, rejectPage, restoreVersion } from "@/app/actions";
 import { ago, sceneLabel } from "@/lib/format";
 import { app, basePath, pageChanges, pageLinks } from "@/lib/server";
-import { ActionForm } from "./action-form";
+import { ActionForm, TapForm } from "./action-form";
 import { LockIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { ConfirmedForm, InlineEditor } from "./section-editor";
 import { EmptySlots, type Slot } from "./empty-slots";
-import { ApproveButton, Knows, RejectButton, Severity, StatusPill, TagChips, chapterTag, editProps, extraTags } from "./update-card";
+import { ApproveButton, BringBackButton, Knows, RejectButton, UndoButton, Severity, StatusPill, TagChips, chapterTag, correctProps, editProps, extraTags } from "./update-card";
 import { PcSheetBody, text } from "./pc-sheet";
 import { QuickFacts } from "./quick-facts";
 import { ImageCard } from "./image-card";
+import { PageIdentity } from "./page-identity";
 import { PagePlace } from "./page-place";
 import { UpdateItem } from "./update-item";
 import { VisibilityButton } from "./visibility-button";
@@ -61,7 +62,7 @@ function ProvenanceLine({ p, locked, unreviewed, history }: { p: Provenance | nu
 /** Lock or unlock a section against GM writes. Saves at once; the change is in History and can be toggled back. */
 function LockToggle({ hidden, locked, heading }: { hidden: Record<string, string>; locked: boolean; heading: string }) {
   return (
-    <form action={setSectionLock}>
+    <TapForm action={setSectionLock}>
       {Object.entries(hidden).map(([k, v]) => (
         <input key={k} type="hidden" name={k} value={v} />
       ))}
@@ -73,17 +74,33 @@ function LockToggle({ hidden, locked, heading }: { hidden: Record<string, string
       >
         {locked ? "Unlock" : "Lock"}
       </button>
-    </form>
+    </TapForm>
   );
 }
 
 /** "edited the Wants section", "created the page", "restored an earlier version of the Wants section". */
 function historyLine(v: Version & { label: string }) {
+  if (v.objectType === "update") {
+    const what = v.label.toLowerCase();
+    if (v.reason === "approved") return `approved ${what}`;
+    if (v.reason === "rejected") return `rejected ${what}`;
+    if (v.reason === "undone by the user") return `undid ${what}`;
+    if (v.reason === "brought back by the user" || v.reason?.endsWith("stands again")) return `brought back ${what}`;
+    if (v.reason?.startsWith("superseded by")) return `replaced ${what}`;
+    return `edited ${what}`;
+  }
   const what = v.label === "Page" ? "the page" : `the ${v.label.replace(/^Section "(.*)"$/, "$1")} section`;
   if (v.reason?.startsWith("restored version")) return `restored an earlier version of ${what}`;
   if (v.reason === "section unlocked") return `unlocked ${what}`;
   if (v.reason === "section locked") return `locked ${what}`;
   if (v.before === null) return `created ${what}`;
+  if (v.objectType === "entity") {
+    const [a, b] = [v.before, v.after] as Record<string, unknown>[];
+    const did = [];
+    if (a && b && "name" in a && "name" in b && a.name !== b.name) did.push(`renamed the page from ${a.name} to ${b.name}`);
+    if (a && b && "type" in a && "type" in b && a.type !== b.type) did.push(`changed the page from ${TYPE_LABEL[a.type as Entity["type"]]} to ${TYPE_LABEL[b.type as Entity["type"]]}`);
+    if (did.length) return did.join(" and ");
+  }
   return `edited ${what}`;
 }
 
@@ -308,7 +325,8 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
     return (
       <li
         key={u.id}
-        className={`flex flex-col gap-2 rounded-[10px] sm:flex-row sm:items-start sm:gap-3 border px-3 py-2.5 ${proposed ? "border-warn-line bg-warn-tint" : "border-line"} ${gone ? "text-faint" : ""}`}
+        id={`u-${u.seq}`}
+        className={`scroll-mt-24 target:ring-2 target:ring-accent flex flex-col gap-2 rounded-[10px] sm:flex-row sm:items-start sm:gap-3 border px-3 py-2.5 ${proposed ? "border-warn-line bg-warn-tint" : "border-line"} ${gone ? "text-faint" : ""}`}
       >
         <details className="group min-w-0 flex-1">
           <summary className="flex cursor-pointer list-none flex-col gap-0.5 [&::-webkit-details-marker]:hidden">
@@ -354,6 +372,8 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                 </>
               }
               {...(proposed && { edit: editProps(v, path) })}
+              {...(u.status === "confirmed" && { edit: correctProps(v, path, page.name), reject: <UndoButton v={v} path={path} /> })}
+              {...((u.status === "retconned" || u.status === "rejected") && { approve: <BringBackButton v={v} path={path} /> })}
             />
           </div>
         </details>
@@ -421,6 +441,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                 <button className="btn btn-sm">Save aliases</button>
               </ActionForm>
             </details>
+            <PageIdentity page={page} hidden={hidden} />
           </div>
         </div>
         <div className="hidden gap-2 sm:flex">
@@ -728,7 +749,8 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
             </h2>
             <ol className="flex flex-col gap-3 text-[13px]">
               {view.history.map((v) => {
-                const restorable = v.before !== null && v.after !== null;
+                const changed = v.before !== null && v.after !== null;
+                const restorable = changed && v.objectType !== "update"; // an update's own buttons are on the Updates tab
                 const name = v.label === "Page" ? `${page.name} · page` : `${page.name} · ${v.label.replace(/^Section "(.*)"$/, "$1")}`;
                 return (
                   <li key={v.id} id={`v-${v.id}`} className="scroll-mt-24 rounded-lg target:bg-accent-tint target:ring-4 target:ring-accent-tint">
@@ -744,7 +766,7 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                         {ago(v.createdAt)}
                       </time>
                     </div>
-                    {restorable && stateText(v.before) !== stateText(v.after) ? (
+                    {changed && stateText(v.before) !== stateText(v.after) ? (
                       <WordDiff before={stateText(v.before)} after={stateText(v.after)} className="mt-1 line-clamp-4 font-serif text-sm text-muted" />
                     ) : (
                       stateText(v.after) && <p className="mt-1 line-clamp-2 font-serif text-sm text-muted">{stateText(v.after)}</p>

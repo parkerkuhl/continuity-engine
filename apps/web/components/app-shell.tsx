@@ -3,6 +3,7 @@ import { Suspense, type ReactNode } from "react";
 import type { Scope } from "@continuity/core";
 import { setCampaignSpoilers, setWorldSpoilers } from "@/app/actions";
 import { app, isRemote, pageChanges, reviewQueue, pageQueue, dashboard, wikiView } from "@/lib/server";
+import { TapForm } from "./action-form";
 import { AutoRefresh } from "./auto-refresh";
 import { LockIcon } from "./icons";
 import { MobileMenu } from "./mobile-menu";
@@ -215,7 +216,7 @@ async function TopBar({ scope }: { scope: Scope }) {
       className={`sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5 sm:gap-4 sm:px-8 sm:py-3.5 ${on ? "border-t-[3px] border-t-secret" : ""}`}
     >
       <HeaderSearch action={wiki} wikiPaths={[wiki]} index={index} base={c ? `/c/${c.id}` : `/w/${scope.world.id}`} />
-      <form action={c ? setCampaignSpoilers : setWorldSpoilers} className="ml-auto shrink-0">
+      <TapForm action={c ? setCampaignSpoilers : setWorldSpoilers} className="ml-auto shrink-0">
         {c && <input type="hidden" name="campaignId" value={c.id} />}
         <input type="hidden" name="on" value={on ? "0" : "1"} />
         <button type="submit" role="switch" aria-checked={on} aria-label="GM spoilers" className="flex items-center gap-1 rounded-[10px] bg-sunken p-1">
@@ -226,7 +227,7 @@ async function TopBar({ scope }: { scope: Scope }) {
             GM<span className="hidden sm:inline">&nbsp;view · spoilers</span>
           </span>
         </button>
-      </form>
+      </TapForm>
     </header>
   );
 }

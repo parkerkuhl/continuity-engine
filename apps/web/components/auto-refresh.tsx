@@ -22,7 +22,8 @@ export function AutoRefresh({ everyMs = 10_000 }: { everyMs?: number }) {
   const router = useRouter();
   useEffect(() => {
     const tick = () => {
-      if (document.visibilityState === "visible" && !busy()) router.refresh();
+      // Offline, a refresh would fall back to loading the page afresh and lose it.
+      if (navigator.onLine && document.visibilityState === "visible" && !busy()) router.refresh();
     };
     const id = window.setInterval(tick, everyMs);
     const onVisible = () => document.visibilityState === "visible" && tick();

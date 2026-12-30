@@ -1,12 +1,13 @@
 "use client";
-import { useState, type ReactNode } from "react";
-import { ActionForm, type ActionState } from "./action-form";
+import { useCallback, useState, type ReactNode } from "react";
+import { ActionForm, attempt, type ActionState } from "./action-form";
+import { EditConfirm } from "./edit-confirm";
 
 type Action = (prev: ActionState, f: FormData) => Promise<ActionState>;
 
 /**
- * A proposed update with its Approve / Edit / Reject buttons. Edit swaps the text for a form in
- * place. `layout` "row" puts the buttons on the right (review queue), "stack" under the text.
+ * An update with its buttons (Approve / Edit / Reject while proposed, Edit / Undo once confirmed). Edit swaps the
+ * text for a form in place; with `edit.confirm` saving asks retcon or change from now on first. `layout` "row" puts the buttons on the right (review queue), "stack" under the text.
  */
 export function UpdateItem({
   head,
@@ -24,18 +25,25 @@ export function UpdateItem({
   foot?: ReactNode;
   approve?: ReactNode;
   reject?: ReactNode;
-  edit?: { action: Action; hidden: Record<string, string>; seq: number; severity: string; label?: string };
+  edit?: { action: Action; hidden: Record<string, string>; seq: number; severity: string; confirm?: string };
   layout?: "row" | "stack";
   editLabel?: string;
   /** The body is shown elsewhere (a conflict's side-by-side panes); only the edit form uses it. */
   hideBody?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(body);
+  const [confirming, setConfirming] = useState(false);
+  const cancelConfirm = useCallback(() => setConfirming(false), []);
+  const toggle = () => {
+    if (!editing) setDraft(body);
+    setEditing(!editing);
+  };
   const buttons = (approve || reject || edit) && (
     <div className="flex flex-wrap items-start gap-1.5">
       {approve}
       {edit && (
-        <button type="button" className="btn btn-sm" aria-expanded={editing} onClick={() => setEditing((x) => !x)}>
+        <button type="button" className="btn btn-sm" aria-expanded={editing} onClick={toggle}>
           {editLabel}
         </button>
       )}
@@ -49,7 +57,8 @@ export function UpdateItem({
         <ActionForm
           className="grid gap-2"
           action={async (prev, f) => {
-            const r = await edit.action(prev, f);
+            const r = await attempt(edit.action, prev, f);
+            setConfirming(false);
             if (r.ok) setEditing(false);
             return r;
           }}
@@ -57,17 +66,24 @@ export function UpdateItem({
           {Object.entries(edit.hidden).map(([k, v]) => (
             <input key={k} type="hidden" name={k} value={v} />
           ))}
-          <textarea name="body" defaultValue={body} rows={3} className="input font-serif text-base" aria-label={`Edit update #${edit.seq}`} />
+          <textarea name="body" value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} className="input font-serif text-base" aria-label={`Edit update #${edit.seq}`} />
           <div className="flex flex-wrap gap-2">
             <select name="severity" defaultValue={edit.severity} className="input w-auto" aria-label="Severity">
               <option value="minor">Minor</option>
               <option value="major">Major</option>
             </select>
-            <button className="btn-primary btn-sm">Save edit</button>
+            {edit.confirm ? (
+              <button type="button" className="btn-primary btn-sm" disabled={!draft.trim()} onClick={() => setConfirming(true)}>
+                Save edit
+              </button>
+            ) : (
+              <button className="btn-primary btn-sm">Save edit</button>
+            )}
             <button type="button" className="btn btn-sm" onClick={() => setEditing(false)}>
               Cancel
             </button>
           </div>
+          {confirming && <EditConfirm onCancel={cancelConfirm} context={edit.confirm!} before={body} after={draft} note="The update stays confirmed. The GM uses the new text from the next scene." />}
         </ActionForm>
       ) : hideBody ? null : (
         <p className="m-0">{body}</p>

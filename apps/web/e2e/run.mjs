@@ -517,6 +517,121 @@ try {
     expect(lkQueue.includes("Inferi") && lkQueue.includes("Corvid Atlas"), `the LegendKeeper pages aren't in the review queue: ${lkQueue.slice(0, 300)}`);
   });
 
+  await check("GM view stays on the device that turned it on", async () => {
+    await page.goto(`${C}/e/rickard-snow`);
+    await page.getByRole("switch", { name: "GM spoilers" }).click();
+    await page.waitForSelector('[role=switch][aria-checked="true"]');
+    const other = await browser.newContext();
+    try {
+      const tablet = await other.newPage();
+      await tablet.goto(`${C}/e/rickard-snow`);
+      expect((await tablet.getByRole("switch", { name: "GM spoilers" }).getAttribute("aria-checked")) === "false", "a new device opens in GM view");
+      expect(!(await tablet.locator("main").innerText()).includes("mother's name"), "a new device shows a secret section");
+    } finally {
+      await other.close();
+    }
+    await page.reload();
+    expect((await text()).includes("mother's name"), "GM view was lost on the device that turned it on");
+    await page.getByRole("switch", { name: "GM spoilers" }).click();
+    await page.waitForSelector('[role=switch][aria-checked="false"]');
+  });
+
+  await check("A confirmed update can be edited, undone and brought back", async () => {
+    await page.goto(`${C}/e/rickard-snow?tab=updates`);
+    const row = page.locator("section[aria-labelledby=updates-h] li[id^=u-]", { hasText: "Rickard limps on his left leg" });
+    await row.locator("summary").click();
+    await row.getByRole("button", { name: "Edit", exact: true }).click();
+    await row.getByRole("textbox", { name: /Edit update/ }).fill("Rickard limps on his left leg, worse in the cold.");
+    await row.getByRole("button", { name: "Save edit" }).click();
+    await page.getByRole("radio", { name: "Retcon: it was always this way" }).check();
+    await page.getByRole("dialog").getByRole("button", { name: "Save edit" }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await row.getByText("worse in the cold").first().waitFor();
+    expect(/confirmed/i.test(await row.innerText()), "the edited update isn't confirmed any more");
+    await shot("24-update-edit-undo");
+    await row.getByRole("button", { name: /Undo update/ }).click();
+    await row.getByRole("button", { name: /Bring back update/ }).waitFor();
+    const c = await claude();
+    const opened = await c.call("open_campaign", { campaign_id: campaignId });
+    const gone = await c.call("read_entity", { campaign_id: campaignId, entity: "Rickard Snow" });
+    expect(/is now retconned \[RETCON[^\n]*\n\s*> Rickard limps[^\n]*never happened/.test(opened.text), "Claude's change feed doesn't say the update was taken back");
+    expect(!gone.text.includes("worse in the cold"), "Claude still reads the undone update");
+    await row.getByRole("button", { name: /Bring back update/ }).click();
+    await row.getByRole("button", { name: /Undo update/ }).waitFor();
+    const back = await c.call("read_entity", { campaign_id: campaignId, entity: "Rickard Snow" });
+    await c.close();
+    expect(back.text.includes("worse in the cold"), "Claude doesn't read the update brought back");
+    await page.goto(`${C}/e/rickard-snow?tab=history`);
+    const hist = await page.locator("#history").innerText();
+    expect(["edited update #", "undid update #", "brought back update #"].every((x) => hist.includes(x)), "History doesn't list what the user did to the update");
+  });
+
+  await check("A page can be renamed and change type; the old name and address still work", async () => {
+    await page.goto(`${C}/e/ser-wyl`);
+    await page.getByText("Rename or change type").click();
+    const save = async () => {
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("radio", { name: "Retcon: it was always this way" }).check();
+      await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+    };
+    await page.getByLabel("Name", { exact: true }).fill("Marro");
+    await save();
+    await page.getByText("already names Marro").waitFor();
+    expect((await page.getByLabel("Name", { exact: true }).inputValue()) === "Marro", "a refused rename lost what was typed");
+    await page.getByLabel("Name", { exact: true }).fill("Ser Wylla");
+    await page.getByLabel("Kind of page").selectOption("faction");
+    await save();
+    await page.getByRole("heading", { level: 1, name: "Ser Wylla" }).waitFor();
+    await shot("25-rename");
+    await page.goto(`${C}/e/ser-wyl`);
+    const t = await text();
+    expect(t.includes("Ser Wylla") && t.includes("Also called: Ser Wyl") && /Factions/.test(t), "the renamed page is wrong at its old address");
+    await page.goto(`${C}/e/ser-wyl?tab=history`);
+    expect(/renamed the page from Ser Wyl to Ser Wylla and changed the page from Character to Faction/.test(await text()), "History doesn't show the rename");
+  });
+
+  await check("Saving while offline keeps the page and the text, and works once back online", async () => {
+    await page.goto(`${C}/e/golden-company`);
+    await page.getByRole("button", { name: "Edit summary" }).click();
+    const box = page.getByRole("textbox", { name: "summary" });
+    await box.fill("Ten thousand swords, and a debt.");
+    const save = async () => {
+      await page.getByRole("button", { name: "Save", exact: true }).first().click();
+      await page.getByRole("radio", { name: "Change from now on" }).check();
+      await page.getByRole("button", { name: "Save edit" }).click();
+    };
+    await page.context().setOffline(true);
+    try {
+      await save();
+      await page.getByText("You seem to be offline").waitFor();
+      await page.waitForTimeout(3500); // past two auto-refresh ticks (CONTINUITY_REFRESH_MS)
+      expect((await box.inputValue()) === "Ten thousand swords, and a debt.", "the text was lost");
+      await shot("26-offline-save");
+      await page.getByRole("switch", { name: "GM spoilers" }).click();
+      await page.getByText("Couldn't change that.").waitFor();
+      expect((await box.inputValue()) === "Ten thousand swords, and a debt.", "an offline toggle lost the text");
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await save();
+    await page.getByText("Summary saved as a change from now on.").waitFor();
+    // A form that keeps no draft of its own holds on to its text too.
+    await page.goto(`${C}/e/golden-company`);
+    await page.locator("summary", { hasText: "Also called" }).click();
+    await page.getByRole("textbox", { name: "Aliases" }).fill("the Company, the Gilded");
+    await page.context().setOffline(true);
+    try {
+      await page.getByRole("button", { name: "Save aliases" }).click();
+      await page.getByText("You seem to be offline").waitFor();
+      expect((await page.getByRole("textbox", { name: "Aliases" }).inputValue()) === "the Company, the Gilded", "the aliases form was cleared");
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await page.getByRole("button", { name: "Save aliases" }).click();
+    await page.getByText("Aliases saved.").waitFor();
+  });
+
   await page.goto(`${C}/wiki`);
   await shot("08-wiki-browser");
   await page.goto(`${BASE}/w/${worldId}`);
@@ -536,4 +651,4 @@ try {
 if (process.env.E2E_LOG) console.log(server.log());
 for (const [name, ok, why] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${name}${why ? `\n      ${why}` : ""}`);
 console.log(`Screenshots: ${out}`);
-process.exit(results.every(([, ok]) => ok) && results.length === 14 ? 0 : 1);
+process.exit(results.every(([, ok]) => ok) && results.length === 18 ? 0 : 1);

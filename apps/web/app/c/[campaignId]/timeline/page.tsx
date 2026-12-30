@@ -41,6 +41,11 @@ function Saved({ rows, base }: { rows: UpdateView[]; base: string }) {
               ))}
             </span>
             <span className={`font-serif text-[15.5px] ${gone ? "text-faint line-through" : ""}`}>{u.bodyMd}</span>
+            {u.status === "confirmed" && v.entities[0] && (
+              <Link href={`${base}/e/${v.entities[0].slug}?tab=updates#u-${u.seq}`} className="link w-fit text-[12.5px]" aria-label={`Edit or undo update #${u.seq}`}>
+                Edit or undo
+              </Link>
+            )}
           </li>
         );
       })}
