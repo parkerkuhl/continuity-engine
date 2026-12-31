@@ -23,6 +23,8 @@ const ASK_FOR = 1.25;
 /** With one number to go by instead of a range, a scene may be this share shorter or longer. */
 const LEEWAY = 0.25;
 const DEFAULT_WORDS = 300;
+/** A finished scene under this share of the number aimed for gets a few words more, even inside its range. */
+const NEAR = 0.8;
 /** This many words in a row from the voice sample or a voice card count as copied. */
 const COPIED_WORDS = 5;
 
@@ -229,7 +231,8 @@ Write the scene again with those problems fixed. Keep everything else as it is. 
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
 
 /** The brief as the writer reads it. Only named fields go in. */
-export function renderBrief(b: SceneBrief): string {
+/** `perBeat`: for the writer, whose scenes come out nearer the length asked for when each beat has its share. */
+export function renderBrief(b: SceneBrief, perBeat = false): string {
   const parts: string[] = [];
   const add = (title: string, body: string) => parts.push(`## ${title}\n${body}`);
   add("Task", "Write this scene.");
@@ -248,7 +251,7 @@ export function renderBrief(b: SceneBrief): string {
   );
   if (b.previous_text) add("Previous text", b.previous_text);
   if (b.end_on) add("End on", b.end_on);
-  add("Length", `About ${b.target_words} words${b.words ? `, between ${b.words.min} and ${b.words.max}` : ""}.`);
+  add("Length", `About ${b.target_words} words${b.words ? `, between ${b.words.min} and ${b.words.max}` : ""}.${perBeat ? ` Give each of the ${b.beats.length} numbered beats about ${Math.round(b.target_words / b.beats.length)} words, in one or two paragraphs.` : ""}`);
   if (b.already_happened.length) add("Already happened", bullets(b.already_happened));
   if (b.settled.length) add("Settled details", bullets(b.settled));
   if (b.used.length) add("Already used", bullets(b.used));
@@ -367,6 +370,8 @@ export function applyEdits(scene: string, edits: { problems: number[]; find: str
     .split(/\n\s*\n/)
     .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim())
     .filter(Boolean)
+    // An edit can take the full stop with it.
+    .map((p) => (/[\p{L}\d]$/u.test(p) ? `${p}.` : p))
     .join("\n\n");
   return { scene: out, applied };
 }
@@ -395,14 +400,14 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     const left = () => TOTAL_MS - (now() - start);
     let cost = 0;
 
-    async function call(messages: Message[], effort: "low" | "medium", ms: number, asJson: boolean): Promise<{ text: string; cutOff: boolean }> {
+    async function call(messages: Message[], effort: "none" | "low" | "medium", ms: number, asJson: boolean): Promise<{ text: string; cutOff: boolean }> {
       const res = await send(API, {
         method: "POST",
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: WRITER_MODEL,
-          max_tokens: 8000,
-          reasoning: { effort },
+          max_tokens: 12_000,
+          reasoning: effort === "none" ? { enabled: false } : { effort },
           usage: { include: true },
           ...(asJson && { response_format: { type: "json_object" } }),
           messages,
@@ -442,17 +447,15 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       if (e instanceof WriterError) throw e; // otherwise a scene without a plan is better than no scene
     }
 
-    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: renderBrief(planned ?? asked) }];
-    const write = (from: Message[], keep: number) => {
-      // Thinking can use up the whole reply, so a second try thinks less.
-      let tries = 0;
-      return twice(keep, async (ms) => {
-        const r = await call(from, tries++ ? "low" : "medium", ms, false);
+    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: renderBrief(planned ?? asked, true) }];
+    // No thinking here: GLM drafts the whole scene again and again in it until the reply runs out, and the plan and the checks already do that work.
+    const write = (from: Message[], keep: number) =>
+      twice(keep, async (ms) => {
+        const r = await call(from, "none", ms, false);
         const scene = clean(r.text);
         if (!scene || r.cutOff) throw new Error("the scene came back empty or cut off");
         return scene;
       });
-    };
     // The check goes by the GM's own brief, so it catches what the plan made up.
     const look = (scene: string) =>
       twice(0, async (ms) => Look.parse(json((await call([{ role: "system", content: CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "medium", ms, true)).text))).catch(() => null);
@@ -503,11 +506,11 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         // The scene still stands, with its problems listed.
       }
     }
-    // Cuts can leave it under the campaign's length. This adds to beats that are there, and is dropped if code finds a new slip in it.
-    const { min } = rangeOf(brief);
-    if (wordCount(scene) < min && left() > EDIT_MS) {
+    // Cuts can leave it under the campaign's length, or far from the number it aims for. This adds to beats that are there, and is dropped if code finds a new slip in it.
+    const least = Math.max(rangeOf(brief).min, Math.round(brief.target_words * NEAR));
+    if (wordCount(scene) < least && left() > EDIT_MS) {
       try {
-        const add = Math.max(30, Math.round((min - wordCount(scene)) * ASK_FOR) + 20);
+        const add = Math.max(30, Math.round((least - wordCount(scene)) * ASK_FOR) + 20);
         const { text } = await call([{ role: "system", content: LONGER }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nAdd about ${add} words.` }], "low", left(), true);
         const longer = applyEdits(scene, Edits.parse(json(text)).edits).scene;
         if (wordCount(longer) > wordCount(scene) && wordCount(longer) <= rangeOf(brief).max && slips(longer).length <= slips(scene).length) {

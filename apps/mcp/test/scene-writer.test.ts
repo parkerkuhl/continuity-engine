@@ -137,6 +137,12 @@ describe("the writer", () => {
     expect(user(f.sent[2]!)).toContain("About 100 words.");
   });
 
+  it("writes with thinking off, and plans and checks with it on", async () => {
+    const f = fake([PLAN, scene("One."), look()]);
+    await f.write(BRIEF);
+    expect(f.sent.map((m) => (m as unknown as { reasoning: unknown }).reasoning)).toEqual([{ effort: "low" }, { enabled: false }, { effort: "medium" }]);
+  });
+
   it("says plainly that the balance is empty, without trying again", async () => {
     const f = fake([402]);
     await expect(f.write(BRIEF)).rejects.toThrow("out of credit");
@@ -168,6 +174,8 @@ describe("length", () => {
     const w = await f.write({ ...BRIEF, words: { min: 78, max: 120 } });
     expect(user(f.sent[3]!)).toContain("The scene has 79 words and must keep at least 78.");
     expect(user(f.sent[4]!)).toContain("Add about 30 words.");
+    expect(user(f.sent[1]!)).toContain("beats about 130 words");
+    expect(user(f.sent[2]!)).not.toContain("numbered beats about");
     expect(w).toMatchObject({ words: { count: 88, min: 78, max: 120 }, problems: [], corrected: true });
   });
   it("keeps the shorter scene when the added words bring a new slip", async () => {
@@ -190,6 +198,7 @@ describe("edits", () => {
     ]);
     expect(r.scene).toBe('He chews.\n\n$& "No," he says.');
     expect([...r.applied]).toEqual([2, 3]);
+    expect(applyEdits("He waits. Looking away.", [{ problems: [1], find: " away.", replace: "" }]).scene).toBe("He waits. Looking.");
   });
 });
 
