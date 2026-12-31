@@ -868,7 +868,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       {
         title: "Write scene",
         description:
-          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself, and post the scene that comes back word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice cards and avoid list are added for you, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
+          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself. Read the scene that comes back against the wiki, fix only wrong facts, and post the rest word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice cards and avoid list are added for you, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
         inputSchema: { campaign_id: campaignId.optional(), voice: SceneVoice.optional().describe("needed without campaign_id; with it, replaces the campaign's own voice"), ...sceneInput },
       },
       ({ campaign_id, voice: given, ...scene }) =>

@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, sceneSlips, tooShort, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -82,10 +82,56 @@ describe("the writer", () => {
     expect(w).toMatchObject({ problems: ["x"], corrected: false });
   });
 
+  it("sends slips found by code back for correction, even when the editor sees nothing", async () => {
+    const f = fake([PLAN, scene("She came down from Oldbrook today."), look(), scene("She came down today."), look()]);
+    const w = await f.write(BRIEF);
+    expect(f.sent[3]!.messages.at(-1)!.content).toContain('"Oldbrook" is a made-up name');
+    expect(w).toMatchObject({ problems: [], corrected: true });
+  });
+
+  it("has a short scene written again, but doesn't trouble the GM with one that stays short", async () => {
+    const f = fake([PLAN, "word ".repeat(60), look(), "word ".repeat(70), look()]);
+    const w = await f.write(BRIEF);
+    expect(f.sent[3]!.messages.at(-1)!.content).toContain("60 words");
+    expect(w).toMatchObject({ problems: [], corrected: true });
+  });
+
+  it("keeps the first scene when the correction breaks more than it fixes", async () => {
+    const w = await fake([PLAN, scene("First."), look(["x"]), scene("Second."), look(["y", "z"])]).write(BRIEF);
+    expect(w.scene).toMatch(/^First\./);
+    expect(w).toMatchObject({ problems: ["x"], corrected: false });
+  });
+
+  it("asks for more words than the brief wants, and checks against what it wants", async () => {
+    const f = fake([PLAN, scene("One."), look()]);
+    await f.write(BRIEF);
+    for (const i of [0, 1]) expect(user(f.sent[i]!)).toContain("About 130 words.");
+    expect(user(f.sent[2]!)).toContain("About 100 words.");
+  });
+
   it("says plainly that the balance is empty, without trying again", async () => {
     const f = fake([402]);
     await expect(f.write(BRIEF)).rejects.toThrow("out of credit");
     expect(f.sent).toHaveLength(1);
+  });
+});
+
+describe("slips found by code", () => {
+  const long = "word ".repeat(100);
+  const b: SceneBrief = { ...BRIEF, voice: { description: '- Ana: Sample: "Was three. Then I met a goat."', sample: "He waits until you have sat down to say so.", avoid: [] } };
+  it("finds wording copied from a voice card or the sample, unless the brief gives it", () => {
+    expect(sceneSlips(b, `"Was three. Then I met a goat." ${long}`)[0]).toContain("copied");
+    expect(sceneSlips(b, `Ana waits until you have sat down. ${long}`)[0]).toContain("copied");
+    expect(sceneSlips({ ...b, beats: ["Ana says: was three, then I met a goat."] }, `"Was three. Then I met a goat." ${long}`)).toEqual([]);
+  });
+  it("finds made-up names but not known ones, sentence openings or days", () => {
+    expect(sceneSlips(b, `The boat from Oldbrook, Marsh's boat, is late. ${long}`)).toHaveLength(2);
+    expect(sceneSlips(b, `She nods. "Ask Ana on Monday," she says. "No, Marro." Nobody moves; I wait. ${long}`)).toEqual([]);
+    expect(sceneSlips({ ...b, invention: "open" }, `The boat from Oldbrook is late. ${long}`)).toEqual([]);
+  });
+  it("finds a scene cut short", () => {
+    expect(tooShort(b, "word ".repeat(74))[0]).toContain("74 words");
+    expect(tooShort(b, "word ".repeat(76))).toEqual([]);
   });
 });
 
