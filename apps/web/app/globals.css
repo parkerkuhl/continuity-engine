@@ -353,9 +353,16 @@ body {
   }
 }
 
+/* Show / Hide on a folding chapter or scene. Child selectors, because folds nest. */
+details[data-fold][open] > summary .fold-show,
+details[data-fold]:not([open]) > summary .fold-hide {
+  display: none;
+}
+
 /* Anchor targets (section menu, sidebar links) stop below the sticky top bar. */
 h2[id],
-section[id] {
+section[id],
+details[data-fold] {
   scroll-margin-top: 5.5rem;
 }
 
