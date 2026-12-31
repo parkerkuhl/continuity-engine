@@ -278,8 +278,8 @@ try {
     expect(ivo.isError, "Claude can still read the rejected page");
   });
 
-  await check("Voice: editing the sample in campaign settings reaches Claude in open_campaign and every get_context", async () => {
-    await page.goto(C);
+  await check("Voice: editing the sample on the Voice page reaches Claude in open_campaign and every get_context", async () => {
+    await page.goto(`${C}/voice`);
     const card = page.locator("section#voice");
     expect((await card.innerText()).includes("Rain came off the Black Wall"), "the stored sample isn't shown");
     await card.getByText("Edit voice").click();
@@ -494,6 +494,7 @@ try {
     await page.getByLabel("Export file").setInputFiles({ name: "Lantern Coast.zip", mimeType: "application/zip", buffer: Buffer.from(vault) });
     await page.getByRole("button", { name: "Import", exact: true }).click();
     await page.waitForURL(/\/w\/[^/]+\/review/);
+    await page.getByRole("region", { name: "New pages" }).waitFor(); // the address changes before the page has loaded
     const queue = await page.locator("main").innerText();
     expect(["Saltmere", "The Stilts", "Wren Hollis"].every((n) => queue.includes(n)), `the imported pages aren't in the review queue: ${queue.slice(0, 400)}`);
     await shot("23-obsidian-import");
@@ -513,6 +514,7 @@ try {
     await page.getByLabel("Export file").setInputFiles({ name: "Corvid Atlas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(lk)) });
     await page.getByRole("button", { name: "Import", exact: true }).click();
     await page.waitForURL(/\/w\/[^/]+\/review/);
+    await page.getByRole("region", { name: "New pages" }).waitFor(); // the address changes before the page has loaded
     const lkQueue = await page.locator("main").innerText();
     expect(lkQueue.includes("Inferi") && lkQueue.includes("Corvid Atlas"), `the LegendKeeper pages aren't in the review queue: ${lkQueue.slice(0, 300)}`);
   });

@@ -1,13 +1,10 @@
 import { APPROVAL_MODES } from "@/lib/format";
 import Link from "next/link";
-import { editVoiceAnchor, setApprovalMode, setCampaignSpoilers } from "@/app/actions";
+import { setApprovalMode, setCampaignSpoilers } from "@/app/actions";
 import { ActionForm, TapForm } from "@/components/action-form";
 import { PcSheetBody, cap, text } from "@/components/pc-sheet";
-import { chapterTag } from "@/components/update-card";
-import { FavoritePassages } from "@/components/favorite-passages";
-import { RulingsCard } from "@/components/rulings-card";
-import { PASSAGE_WORDS } from "@continuity/core";
-import { app, campaignScope, scopeTitle, pageChanges, wikiView, reviewQueue, pageQueue, dashboard } from "@/lib/server";
+import { Card } from "@/components/card";
+import { campaignScope, scopeTitle, pageChanges, wikiView, reviewQueue, pageQueue, dashboard } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
@@ -18,12 +15,6 @@ export async function generateMetadata({ params }: { params: Promise<{ campaignI
 const MODES = APPROVAL_MODES;
 const MODE_NAME: Record<string, string> = { review: "review", batch: "batch review", autopilot: "autopilot" };
 
-const INTERIOR_LEVELS = [
-  ["perception", "Perception only"],
-  ["grounded", "Grounded"],
-  ["deep", "Deep"],
-] as const;
-
 const SETTING_LABEL: Record<string, string> = {
   genre: "Genre",
   tone: "Tone",
@@ -33,20 +24,6 @@ const SETTING_LABEL: Record<string, string> = {
   dice: "Dice",
   turn_length: "Turn length",
 };
-
-function Card({ title, id, action, children, className = "" }: { title: string; id?: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return (
-    <section id={id} aria-labelledby={id ? `${id}-h` : undefined} className={`card flex scroll-mt-24 flex-col gap-3 ${className}`}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 id={id ? `${id}-h` : undefined} className="card-title">
-          {title}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 /** One "What's next" tile: a count and what it counts, or a quiet all-clear line when the count is zero. */
 function NextTile({ href, n, label, done, hot, prefix, sub }: { href: string; n: number; label: string; done?: string; hot?: boolean; prefix?: string; sub?: string }) {
@@ -86,8 +63,6 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
   const path = `/c/${campaignId}`;
   const s = c.settings;
   const pc = (d.pcSheet?.data ?? null) as Record<string, unknown> | null;
-  const va = d.voiceAnchor;
-  const passages = await (await app()).engine.storage.listPassages(c.id, { includeRetired: true });
   const pcName = (pc && typeof pc.name === "string" ? pc.name : scope.pc?.name)?.split(" (")[0];
   const unlabeled = scope.pc
     ? (await wikiView(scope)).flatMap((g) => g.entities).filter((r) => r.entity.type === "character" && r.entity.id !== scope.pc!.id && !r.toPc).length
@@ -113,7 +88,7 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
 
       <nav aria-label="What's next" className="grid grid-cols-2 gap-3 md:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
         <NextTile href={`${path}/review`} n={queued.length + changes.length + draftPages.length} label="to review" sub={reviewSplit} done="Review queue is clear" hot />
-        <NextTile href={`${path}#threads`} n={d.openThreads.length} label={d.openThreads.length === 1 ? "open thread" : "open threads"} done="No open threads" />
+        <NextTile href={`${path}/threads`} n={d.openThreads.length} label={d.openThreads.length === 1 ? "open thread" : "open threads"} done="No open threads" />
         {scope.pc && (
           <NextTile
             href={`${path}/wiki?type=character`}
@@ -194,6 +169,27 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
               <button className="btn btn-sm w-fit">Save approval mode</button>
             </ActionForm>
           </Card>
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Card title="Player character">
+            {!pc ? (
+              <p className="text-muted">The GM stores the PC sheet at character creation.</p>
+            ) : (
+              <>
+                <PcSheetBody data={pc} />
+                {scope.pc ? (
+                  <Link href={`${path}/e/${scope.pc.slug}`} className="link">
+                    Open {scope.pc.name}&apos;s page
+                  </Link>
+                ) : (
+                  <p className="rounded-lg bg-warn-tint px-3 py-2.5 text-[13px] text-warn">
+                    This sheet&apos;s name matches no character page, so Player view can&apos;t show what your character knows. Ask the GM to
+                    create the page or fix the name on the sheet.
+                  </p>
+                )}
+              </>
+            )}
+          </Card>
 
           <Card title="Spoilers">
             <TapForm action={setCampaignSpoilers} className="flex items-center justify-between gap-3">
@@ -226,137 +222,18 @@ export default async function Dashboard({ params }: { params: Promise<{ campaign
               </div>
               {[...d.chapters].reverse().map((ch) => (
                 <div key={ch.id}>
-                  <b>
+                  <Link href={`${path}/story#ch-${ch.number}`} className="font-semibold text-ink hover:underline">
                     {ch.number} · {ch.title}
-                  </b>
-                  <div className="text-[13px] text-muted">{ch.summaryMd}</div>
+                  </Link>
+                  <p className="line-clamp-2 text-[13px] text-muted">{ch.summaryMd}</p>
                 </div>
               ))}
               {d.chapters.length === 0 && <p className="text-[13px] text-muted">No chapter closed yet.</p>}
             </div>
           </Card>
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <Card title="Player character">
-            {!pc ? (
-              <p className="text-muted">The GM stores the PC sheet at character creation.</p>
-            ) : (
-              <>
-                <PcSheetBody data={pc} />
-                {scope.pc ? (
-                  <Link href={`${path}/e/${scope.pc.slug}`} className="link">
-                    Open {scope.pc.name}&apos;s page
-                  </Link>
-                ) : (
-                  <p className="rounded-lg bg-warn-tint px-3 py-2.5 text-[13px] text-warn">
-                    This sheet&apos;s name matches no character page, so Player view can&apos;t show what your character knows. Ask the GM to
-                    create the page or fix the name on the sheet.
-                  </p>
-                )}
-              </>
-            )}
-          </Card>
-
-          <Card
-            title="Open threads"
-            id="threads"
-            action={d.resolvedThreads.length > 0 ? <span className="text-[13px] text-muted">{d.resolvedThreads.length} resolved</span> : undefined}
-          >
-            {d.openThreads.length === 0 ? (
-              <p className="text-muted">None open.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {d.openThreads.map((t) => (
-                  <div key={t.id} className="border-l-[3px] border-pending pl-2.5">
-                    <b>{t.title}</b>
-                    <div className="text-[13px] text-muted">
-                      {[t.openedChapter !== null && `Opened ${chapterTag(t.openedChapter)}`, t.tags.join(", ")].filter(Boolean).join(" · ")}
-                    </div>
-                    {t.bodyMd && <p className="text-[13px] text-body">{t.bodyMd}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          <Card title="Rulings" id="rulings">
-            <p className="text-[13px] text-muted">Canon and how-we-play rulings. Voice rulings are on the Voice card.</p>
-            <RulingsCard campaignId={c.id} path={path} rulings={d.rulings} only={["play", "canon", "character_inner_life"]} />
-          </Card>
-        </div>
       </div>
 
-      <Card title="Voice" id="voice">
-        <p className="text-[13px] text-muted">
-          The GM checks every scene against this sample before writing it. Your edits here and your voice rulings in play are the only ways it changes.
-        </p>
-        {va ? (
-          <>
-            <blockquote className="border-l-[3px] border-accent-ink py-1 pl-4 font-serif text-[18px] leading-relaxed whitespace-pre-line text-ink italic">{va.sampleVerbatim}</blockquote>
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
-              <dt className="text-muted">Interior voice</dt>
-              <dd>{cap(va.interiorLevel)}</dd>
-              {va.profileMd && (
-                <>
-                  <dt className="text-muted">Profile</dt>
-                  <dd className="whitespace-pre-line">{va.profileMd}</dd>
-                </>
-              )}
-              {va.avoidList.length > 0 && (
-                <>
-                  <dt className="text-muted">Avoid</dt>
-                  <dd>
-                    <ul className="list-disc pl-4">
-                      {va.avoidList.map((x, i) => (
-                        <li key={i}>{x}</li>
-                      ))}
-                    </ul>
-                  </dd>
-                </>
-              )}
-            </dl>
-            <div className="flex flex-col gap-2 border-t border-line pt-3">
-              <h3 className="text-[13px] font-semibold tracking-[0.6px] text-muted uppercase">Voice rules</h3>
-              <p className="text-[13px] text-muted">What the GM checks every draft against. Keep them few and plain: fold overlapping ones into one and retire the rest.</p>
-              <RulingsCard campaignId={c.id} path={path} rulings={d.rulings} only={["voice"]} />
-            </div>
-          </>
-        ) : (
-          <p className="text-muted">Set during intake, once you approve a sample. You can also write one here.</p>
-        )}
-        <details className="group" open={!va}>
-          <summary className="link w-fit cursor-pointer list-none">{va ? "Edit voice" : "Write a voice sample"}</summary>
-          <ActionForm action={editVoiceAnchor} className="mt-3 flex flex-col gap-3">
-            <input type="hidden" name="campaignId" value={c.id} />
-            <input type="hidden" name="path" value={path} />
-            <label className="grid gap-1 text-[13px] text-muted">
-              Sample (kept word for word)
-              <textarea name="sample" required rows={5} defaultValue={va?.sampleVerbatim ?? ""} className="input font-serif text-[15px] text-ink" />
-            </label>
-            <label className="grid gap-1 text-[13px] text-muted">
-              Interior voice
-              <select name="interiorLevel" defaultValue={va?.interiorLevel ?? "deep"} className="input h-9 text-sm text-ink">
-                {INTERIOR_LEVELS.map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-                {va && !INTERIOR_LEVELS.some(([v]) => v === va.interiorLevel) && <option value={va.interiorLevel}>{cap(va.interiorLevel)}</option>}
-              </select>
-            </label>
-            <label className="grid gap-1 text-[13px] text-muted">
-              Profile (rhythm, diction, distance, how dialogue and violence are handled)
-              <textarea name="profile" rows={4} defaultValue={va?.profileMd ?? ""} className="input text-sm text-ink" />
-            </label>
-            <label className="grid gap-1 text-[13px] text-muted">
-              Avoid (one per line)
-              <textarea name="avoidList" rows={4} defaultValue={va?.avoidList.join("\n") ?? ""} className="input text-sm text-ink" />
-            </label>
-            <button className="btn btn-sm w-fit">Save voice</button>
-          </ActionForm>
-        </details>
-        <FavoritePassages campaignId={c.id} path={path} passages={passages} maxWords={PASSAGE_WORDS} />
-      </Card>
     </>
   );
 }

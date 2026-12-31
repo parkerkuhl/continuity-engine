@@ -88,14 +88,14 @@ async function Sidebar({ scope }: { scope?: Scope }) {
             Review queue
             <Badge n={waiting} conflict={queue.items.some((i) => !!i.update.conflictsWith)} />
           </NavLink>
-          <NavLink href={`${base}#threads`}>
+          <NavLink href={`${base}/threads`}>
             Threads <span className="text-xs text-nav-muted">{d!.openThreads.length} open</span>
           </NavLink>
-          <NavLink href={`${base}#rulings`}>
-            Rulings <span className="text-xs text-nav-muted">{d!.rulings.length}</span>
+          <NavLink href={`${base}/rulings`}>
+            Rulings <span className="text-xs text-nav-muted">{d!.rulings.filter((r) => r.status === "active" && r.kind !== "voice").length}</span>
           </NavLink>
           <NavLink href={`${base}#chapters`}>Chapters</NavLink>
-          <NavLink href={`${base}#voice`}>Voice</NavLink>
+          <NavLink href={`${base}/voice`}>Voice</NavLink>
           <NavLink href={base} exact>
             Campaign settings
           </NavLink>

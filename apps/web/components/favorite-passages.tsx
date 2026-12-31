@@ -3,7 +3,7 @@ import { addPassage, updatePassage } from "@/app/actions";
 import { ActionForm } from "@/components/action-form";
 
 /**
- * Drift reduction round 2 (SPEC "Favorite passages"): the campaign's favorite passages on the Voice card. Pinned
+ * Drift reduction round 2 (SPEC "Favorite passages"): the campaign's favorite passages on the Voice page. Pinned
  * ones come back in every scene; the rest rotate, two per scene. Retired ones stay listed but never come back.
  */
 export function FavoritePassages({ campaignId, path, passages, maxWords }: { campaignId: string; path: string; passages: VoicePassage[]; maxWords: number }) {
@@ -18,13 +18,10 @@ export function FavoritePassages({ campaignId, path, passages, maxWords }: { cam
     </ActionForm>
   );
   return (
-    <div className="flex flex-col gap-3 border-t border-line pt-3" aria-label="Favorite passages">
-      <div>
-        <h3 className="text-[13px] font-semibold tracking-[0.6px] text-muted uppercase">Favorite passages</h3>
-        <p className="mt-1 text-[13px] text-muted">
-          Style examples you picked. Say &ldquo;(OOC) favorite&rdquo; in play to save the GM&rsquo;s last passage. Two come back in every scene: pinned ones first, then the rest in turn.
-        </p>
-      </div>
+    <div className="flex flex-col gap-3" aria-label="Favorite passages">
+      <p className="text-[13px] text-muted">
+        Style examples you picked. Say &ldquo;(OOC) favorite&rdquo; in play to save the GM&rsquo;s last passage. Two come back in every scene: pinned ones first, then the rest in turn.
+      </p>
       {live.length === 0 ? (
         <p className="text-[13px] text-faint">None yet.</p>
       ) : (
