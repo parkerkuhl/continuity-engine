@@ -117,7 +117,7 @@ export interface EntityView {
   hiddenSections: number;
   updates: UpdateView[];
   hiddenUpdates: number;
-  /** Newest first: the entity's own versions and its sections'. */
+  /** Newest first: the entity's own versions, its sections', and what the user did to its updates. */
   history: (Version & { label: string; restorable: boolean; scene: { chapter: number; number: number } | null })[];
   profile: EntityProfile;
   /** Quick facts: the type's fields, the facts this view may show, and how many secret ones it left out. */
@@ -258,7 +258,7 @@ export class WebViews {
     return {
       world,
       campaign,
-      spoilers: campaign ? campaign.spoilersOn : !!input.spoilers,
+      spoilers: input.spoilers ?? campaign?.spoilersOn ?? false,
       pc: campaign ? await this.engine.pcEntity(campaign) : null,
     };
   }
@@ -413,6 +413,14 @@ export class WebViews {
       const v = await this.visibleUpdates(scope, all);
       updates = await Promise.all(v.shown.map((u) => this.updateView(u)));
       hiddenUpdates = v.hidden;
+    }
+    if (updates.length) {
+      const seqOf = new Map(updates.map((u) => [u.update.id, u.update.seq]));
+      for (const v of await this.storage.listVersions({ objectType: "update", author: "user" })) {
+        const seq = seqOf.get(v.objectId);
+        // Undo and Bring back live on the Updates tab, because they also settle the update this one replaced.
+        if (seq !== undefined) history.push({ ...v, label: `Update #${seq}`, restorable: false, scene: null });
+      }
     }
     const pageVersions = await this.storage.listVersions({ objectType: "entity", objectId: e.id });
     for (const v of pageVersions) history.push({ ...v, label: "Page", restorable: v.after !== null, scene: v.author === "ai" ? sceneAt(v.createdAt) : null });

@@ -88,7 +88,10 @@ function changeLine(v: Version): string {
     what = `page fields (${fields.join(", ") || "created"})`;
     text = fields.map((f) => `${f}: ${JSON.stringify(after[f])}`).join("; ");
   } else if (v.objectType === "update" && after) {
+    const before = v.before as Record<string, unknown> | null;
     what = `update #${after.seq} is now ${after.status}`;
+    if (after.status === "retconned") text = `${after.bodyMd} (the user took this back: it never happened)`;
+    else if (before && (before.bodyMd !== after.bodyMd || before.status === "retconned" || before.status === "rejected")) text = String(after.bodyMd);
   } else if (v.objectType === "ruling" && after) {
     const r = after as unknown as Ruling;
     const was = v.before as Ruling | null;

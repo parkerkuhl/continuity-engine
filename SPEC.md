@@ -255,6 +255,10 @@ The AI sets severity on each update. The server forces `major` for these types: 
 
 **History.** Every change writes a `versions` row. Any version can be restored from the web app. Nothing is hard-deleted in the MVP; rejected and retconned updates stay as records.
 
+**Correcting a confirmed update.** The user can edit a confirmed update's text (with the retcon or going forward question) or undo it, which means it never happened: its status becomes `retconned` and the update it had replaced is confirmed again, unless another confirmed update replaces that one too. An undone or rejected update can be brought back as confirmed. The page's History lists each of these.
+
+**Renaming and changing type.** The user can rename a page or change its type in the web app, with the retcon or going forward question. The slug never changes, and the old name stays as an alias, so links, tags and the page's address keep working. A name that already means another page, in the world or in any of its campaigns, is refused. A type change drops quick facts the new type has no field for; restoring the earlier version brings them back. The player character's page stays a character.
+
 **Deleting a world** (added with Parker's OK, 2026-12-14). The user deletes a world from the web app's home page by typing its name; an Export link is offered first. Deleting sets `worlds.deleted_at` and writes one `versions` row. A deleted world, with its pages, campaigns, scenes and everything else in it, reads as missing to Claude and the web app, as if it weren't there. Nothing is erased: the home page lists Deleted worlds, and Restore brings one back as it was. There is no MCP tool for this.
 
 ## Phase 0: building the world
@@ -341,7 +345,7 @@ A local Next.js app reading the same SQLite file as the MCP server, through the 
 | Home | Worlds and their campaigns; create, export or import |
 | World home | The top of a world's wiki: cover image, pitch, as-of moment, page counts by type, campaigns and the latest timeline entries |
 | Wiki browser | Entities grouped by type (cards, list, or a tree by parent page), full-text search, filter by source (canon, ruling, invention, unverified). In a campaign, each character card shows its "To the PC" label (who they are to the player character, such as "Older brother") |
-| Entity page | A character's "To the PC" label under the name (the campaign section `to-the-pc`, written by the GM, editable and lockable like any section, hidden in the player view if it is secret and the PC doesn't know it), sections with inline editing, lock icons on user-edited sections, public/secret toggle per section, aliases, the updates that touch this entity, version history with restore. Also: the page's image, breadcrumbs up its parent pages, a quick facts sidebar, a "Mentioned in" list of pages that name it, and a hover card on every linked name (type, summary, To the PC label; player view applied) |
+| Entity page | A character's "To the PC" label under the name (the campaign section `to-the-pc`, written by the GM, editable and lockable like any section, hidden in the player view if it is secret and the PC doesn't know it), sections with inline editing, lock icons on user-edited sections, public/secret toggle per section, aliases, the updates that touch this entity (a confirmed one can be edited, undone or brought back), renaming and changing the type, version history with restore. Also: the page's image, breadcrumbs up its parent pages, a quick facts sidebar, a "Mentioned in" list of pages that name it, and a hover card on every linked name (type, summary, To the PC label; player view applied) |
 | Edit confirm | On saving a fact change: "Retcon (always true)" or "Change from now on" |
 | Review queue | Proposed updates, conflicts pinned on top; approve, edit, reject each; bulk-approve all minor updates. Pages the AI drafted, approve or reject each (a world has its own queue for Phase 0) |
 | Campaign dashboard | Settings, approval mode and severity policy, spoiler toggle, PC sheet, open threads, chapter summaries, rulings, and a Voice section where the user reads and edits the voice anchor (sample, profile, interior level, avoid list; voice rules, each editable or retirable) and the favorite passages (add by pasting, pin, retire, bring back) |
@@ -351,7 +355,7 @@ A local Next.js app reading the same SQLite file as the MCP server, through the 
 | Story so far | Chapter and scene summaries in order, readable and printable. Under each closed chapter, its recap for the next chat with Approve and Edit (not printed) |
 | Glossary | A world's glossary terms A to Z, with search |
 
-The spoiler toggle sits in the top bar on every campaign screen and defaults to off. Styling: a plain, readable layout is enough for the MVP; Tailwind with a reading-friendly serif for page bodies.
+The spoiler toggle sits in the top bar on every campaign screen and defaults to off. It belongs to the device: turning GM view on in one browser changes no other, a new device opens in player view, and it turns itself off after 12 hours. The campaign keeps the last setting as what the GM is told. A save that can't reach the server keeps the page and the typed text, and says so. Styling: a plain, readable layout is enough for the MVP; Tailwind with a reading-friendly serif for page bodies.
 
 ## Build plan
 

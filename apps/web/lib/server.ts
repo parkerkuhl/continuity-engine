@@ -72,7 +72,10 @@ export const app = cache(async (): Promise<App> => {
 
 export const WORLD_SPOILERS_COOKIE = "spoilers";
 
-/** A world screen's scope. World screens keep their spoiler toggle in a cookie; campaigns keep their own. */
+/** GM view is per device: a cookie for each campaign and one for world screens. A device without it opens in player view. */
+export const gmViewCookie = (campaignId: string) => `ce-gm-view-${campaignId}`;
+
+/** A world screen's scope. */
 export const worldScope = cache(async (worldId: string): Promise<Scope> => {
   const spoilers = (await cookies()).get(WORLD_SPOILERS_COOKIE)?.value === "on";
   const s = await (await app()).views.scope({ worldId, spoilers });
@@ -86,7 +89,8 @@ export const campaignScope = cache(async (campaignId: string): Promise<Scope> =>
   const { engine, views } = await app();
   const c = await engine.storage.getCampaign(campaignId);
   if (!c) notFound();
-  const s = await views.scope({ worldId: c.worldId, campaignId });
+  const spoilers = (await cookies()).get(gmViewCookie(campaignId))?.value === "on";
+  const s = await views.scope({ worldId: c.worldId, campaignId, spoilers });
   if (!s) notFound();
   return s;
 });

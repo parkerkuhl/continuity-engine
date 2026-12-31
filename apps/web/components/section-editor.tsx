@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ActionState } from "./action-form";
-import { ActionForm } from "./action-form";
+import { ActionForm, attempt } from "./action-form";
 import { EditConfirm } from "./edit-confirm";
 
 type Action = (prev: ActionState, f: FormData) => Promise<ActionState>;
@@ -132,7 +132,7 @@ export function InlineEditor({
         <ActionForm
           className="mt-2.5"
           action={async (prev, f) => {
-            const r = await action(prev, f);
+            const r = await attempt(action, prev, f);
             if (r.ok) {
               forget();
               setEditing(false);
@@ -142,7 +142,7 @@ export function InlineEditor({
               setConfirming(false);
               setConflict(true);
               router.refresh();
-            }
+            } else setConfirming(false); // the reason shows under the form, which the dialog would cover
             return r;
           }}
         >
@@ -247,8 +247,8 @@ export function ConfirmedForm({
     <ActionForm
       className={className}
       action={async (prev, f) => {
-        const r = await action(prev, f);
-        if (r.ok) setConfirming(false);
+        const r = await attempt(action, prev, f);
+        setConfirming(false); // on a failure too: the reason shows under the form, which the dialog would cover
         return r;
       }}
     >
