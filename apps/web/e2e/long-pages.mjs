@@ -15,7 +15,7 @@ const db = join(tmp, "e2e.db");
 const seeded = await seedLong(db);
 const campaignId = seeded.campaignId ?? seeded.campaign_id;
 
-const port = 3197;
+const port = 3199;
 const base = `http://localhost:${port}/c/${campaignId}`;
 const web = spawn("node_modules/.bin/next", ["start", "-p", String(port)], { env: { ...process.env, CONTINUITY_DB: db }, stdio: "ignore" });
 for (let i = 0; i < 60; i++) { try { if ((await fetch(base)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
