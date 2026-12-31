@@ -29,6 +29,8 @@ jobs:
         run: pnpm test
       - name: Core tests (Postgres via PGlite)
         run: pnpm --filter @continuity/core test:pglite
+      - name: Core tests (production Postgres driver behind a transaction-mode pooler)
+        run: pnpm --filter @continuity/core test:pooled
       - name: Build the MCP server
         run: pnpm --filter @continuity/mcp build
       - name: Long-campaign context check

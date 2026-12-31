@@ -27,7 +27,7 @@ browser ──Supabase sign-in────────────> web screens 
 
 | Variable | Value |
 | --- | --- |
-| `CONTINUITY_DATABASE_URL` | Supabase session pooler URL for the `continuity_app` role (secret) |
+| `CONTINUITY_DATABASE_URL` | Supabase shared pooler URL for the `continuity_app` role (secret). A session URL (port 5432) works too: the app moves it to transaction mode, see below |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | The project's publishable key |
 | `CONTINUITY_PUBLIC_URL` | The production URL, e.g. `https://continuity-engine-pkuhl.vercel.app` |
@@ -36,6 +36,21 @@ browser ──Supabase sign-in────────────> web screens 
 
 Vercel project settings: root directory `apps/web`, framework Next.js, "include files outside the root
 directory" on. pnpm installs the workspace from the repo root.
+
+## Database connections
+
+The app always uses Supabase's shared pooler in **transaction mode** (port 6543). Session mode (port 5432) allows 15
+clients in all, each holding its connection until it closes, so a few warm Vercel instances could fill it and pages
+failed with `EMAXCONNSESSION`. `pgConnection` in `packages/core/src/db-pg.ts` moves a session pooler URL to port 6543
+(same host and login), so the secret never needs re-entering.
+
+Transaction mode gives each transaction whichever connection is free. So:
+
+- **No session state:** no `SET`, `LISTEN`, session advisory locks, temp tables or named prepared statements outside one transaction.
+- **No query pipelining:** use `pg`, not `postgres` (postgres.js). That one pipelines, can't turn it off, and can then
+  hang or return another query's rows ([Supabase's warning](https://supabase.com/docs/guides/database/postgres-js)).
+
+`test/pg-pooler.test.ts` checks both against a stand-in for the pooler, and `test:pooled` runs the whole core suite through it.
 
 ## Database role
 
@@ -111,6 +126,7 @@ the same way as for Claude Desktop.
 
 ```
 pnpm --filter @continuity/core test:pglite                     # core suite on embedded Postgres
+pnpm --filter @continuity/core test:pooled                     # the same through the production driver and a stand-in pooler
 CONTINUITY_TEST_PG_URL=postgres://... pnpm --filter @continuity/core test:pg
 pnpm --filter @continuity/web build
 CONTINUITY_TEST_PG_URL=postgres://... pnpm --filter @continuity/web e2e:remote   # OAuth + /mcp + isolation, end to end
