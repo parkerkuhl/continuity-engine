@@ -173,6 +173,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **Deleting a world (2026-12-14, Parker picked a restorable trash; SPEC "Deleting a world"):** `worlds.deleted_at` (migrations `drizzle/0012`, `drizzle-pg/0011`). `RulesEngine` wraps its storage in `hideDeletedWorlds` (`src/storage/deleted.ts`): a deleted world and its campaigns read as missing everywhere (lookups empty, writes refused `not_found`), like `scopeStorage`; deleted state is cached 3 s so the local MCP server sees a web delete within that time. `deleteWorld` (user only, the world's exact name to confirm), `restoreWorld` and `deletedWorlds` use the storage underneath. Nothing is erased; each delete or restore writes one `versions` row. Web: "Delete world…" on each home page card (with an Export link) and a Deleted worlds list with Restore. No MCP tool. Tests: `test/delete-world.test.ts`.
 
+- **PC lookup and backups (2026-12-30, Parker asked for both):** `RulesEngine.pcEntity` tries the PC sheet's whole name, then the part before a bracket, then before the first comma; when none matches a page, `open_campaign` warns and the dashboard's Player character card says so. Daily backup: `apps/web/app/cron/backup/route.ts` (scheduled in `apps/web/vercel.json`, `CRON_SECRET`) runs `backupFiles` and `pushBackup` (`packages/core/src/backup.ts`) to commit every world's and campaign's Markdown export to a private GitHub repository; setup in `docs/remote.md`. Tests: `test/pc-lookup.test.ts`, `test/backup.test.ts`.
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres

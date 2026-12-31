@@ -568,7 +568,7 @@ export class RulesEngine {
       rulings: await this.storage.listRulings(campaign.worldId, campaignId),
       changes,
       unloggedScene,
-      warnings: unloggedScene ? [unloggedWarning(unloggedScene)] : [],
+      warnings: [...(await this.pcWarning(campaign)), ...(unloggedScene ? [unloggedWarning(unloggedScene)] : [])],
       missingToPc: await this.missingToPc(campaign),
       staleThreads: await this.staleThreads(campaign),
       storyNow: await this.storyNow(campaign),
@@ -2587,12 +2587,27 @@ export class RulesEngine {
     return out;
   }
 
-  /** The PC's entity, from the PC sheet's name. Drives the player view. */
+  /**
+   * The PC's entity, from the PC sheet's name. Drives the player view and what counts as GM ONLY.
+   * A sheet often carries more than the name ("Gail of Kyros, Clan Lambda (callsign Rook later)"), so when the
+   * whole name matches no page, the part before the bracket is tried, then the part before the first comma.
+   */
   async pcEntity(campaign: Campaign): Promise<Entity | null> {
     const name = (await this.storage.getPcSheet(campaign.id))?.data.name;
-    if (typeof name !== "string" || !name) return null;
-    const r = await this.storage.resolveEntity(campaign.worldId, name, { campaignId: campaign.id });
-    return r.status === "resolved" ? r.entity : null;
+    if (typeof name !== "string") return null;
+    const tries = new Set([name, name.split("(")[0]!, name.split(/[(,]/)[0]!].map((n) => n.trim()).filter(Boolean));
+    for (const n of tries) {
+      const r = await this.storage.resolveEntity(campaign.worldId, n, { campaignId: campaign.id });
+      if (r.status === "resolved") return r.entity;
+    }
+    return null;
+  }
+
+  /** Set when the PC sheet has a name that leads to no page: secrets can't be told apart until it does. */
+  private async pcWarning(campaign: Campaign): Promise<string[]> {
+    const name = (await this.storage.getPcSheet(campaign.id))?.data.name;
+    if (typeof name !== "string" || !name.trim() || (await this.pcEntity(campaign))) return [];
+    return [`The PC sheet's name ("${name}") matches no character page, so the server can't tell what the PC knows: secrets may show outside GM ONLY and the leak check is off. Create the PC's page, or set the sheet's \`name\` to that page's name with \`update_campaign\`, before play.`];
   }
 
   /** Session lookup for tools that need the campaign. */
