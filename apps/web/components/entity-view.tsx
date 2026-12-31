@@ -10,6 +10,8 @@ import { LockIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { ConfirmedForm, InlineEditor } from "./section-editor";
 import { EmptySlots, type Slot } from "./empty-slots";
+import { ByChapter, chapterGroups, chapterLabel } from "./by-chapter";
+import { Fold } from "./fold";
 import { ApproveButton, BringBackButton, Knows, RejectButton, UndoButton, Severity, StatusPill, TagChips, chapterTag, correctProps, editProps, extraTags } from "./update-card";
 import { PcSheetBody, text } from "./pc-sheet";
 import { QuickFacts } from "./quick-facts";
@@ -105,6 +107,9 @@ function historyLine(v: Version & { label: string }) {
 }
 
 const TITLE = "section-title";
+
+/** Appearances shows this many scenes; the older ones fold by chapter. */
+const RECENT_SCENES = 5;
 
 /** A block of facts drawn from play (updates, scenes, the PC sheet), set apart from the written prose. */
 function FromPlay({ children }: { children: ReactNode }) {
@@ -314,6 +319,24 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
         {u.chapter !== null && <> · {chapterTag(u.chapter)}</>}
       </span>
       {u.status === "proposed" && <StatusPill status="proposed" />}
+    </li>
+  );
+
+  const sceneItem = (sc: (typeof profile.scenes)[number]) => (
+    <li key={sc.id}>
+      <b>
+        {chapterTag(sc.chapter)} · scene {sc.number}
+      </b>
+      {sc.place && sc.place.id !== page.id && (
+        <>
+          {" "}
+          at{" "}
+          <Link href={`${base}/e/${sc.place.slug}`} className="link">
+            {sc.place.name}
+          </Link>
+        </>
+      )}
+      {sc.summaryMd && <p className="mt-0.5 line-clamp-3 font-serif text-sm text-muted">{sc.summaryMd}</p>}
     </li>
   );
 
@@ -657,25 +680,27 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                   {profile.scenes.length === 0 ? (
                     <p className="text-[13px] text-faint">Not in any logged scene yet.</p>
                   ) : (
-                    <ol className="flex flex-col gap-2.5 text-[13px]">
-                      {profile.scenes.map((sc) => (
-                        <li key={sc.id}>
-                          <b>
-                            {chapterTag(sc.chapter)} · scene {sc.number}
-                          </b>
-                          {sc.place && sc.place.id !== page.id && (
-                            <>
-                              {" "}
-                              at{" "}
-                              <Link href={`${base}/e/${sc.place.slug}`} className="link">
-                                {sc.place.name}
-                              </Link>
-                            </>
-                          )}
-                          {sc.summaryMd && <p className="mt-0.5 line-clamp-3 font-serif text-sm text-muted">{sc.summaryMd}</p>}
-                        </li>
+                    <>
+                      <ol className="flex flex-col gap-2.5 text-[13px]">{profile.scenes.slice(0, RECENT_SCENES).map(sceneItem)}</ol>
+                      {chapterGroups(profile.scenes.slice(RECENT_SCENES), (sc) => sc.chapter).map(([ch, scenes]) => (
+                        <Fold
+                          key={ch}
+                          foldKey={`appearances:${campaignId}:${page.id}:${ch}`}
+                          defaultOpen={false}
+                          className="border-t border-line-soft pt-2.5 text-[13px]"
+                          heading={
+                            <h3 className="font-semibold">
+                              {chapterLabel(ch)}{" "}
+                              <span className="font-normal text-faint">
+                                · {scenes.length} {ch === profile.scenes[RECENT_SCENES - 1]!.chapter ? "earlier " : ""}scene{scenes.length === 1 ? "" : "s"}
+                              </span>
+                            </h3>
+                          }
+                        >
+                          <ol className="mt-2.5 flex flex-col gap-2.5">{scenes.map(sceneItem)}</ol>
+                        </Fold>
                       ))}
-                    </ol>
+                    </>
                   )}
                 </section>
               )}
@@ -723,7 +748,12 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
               Updates to this page
             </h2>
             {view.updates.length === 0 && <p className="text-muted">None yet.</p>}
-            <ul className="flex flex-col gap-2">{view.updates.map((v) => updateItem(v))}</ul>
+            <ByChapter
+              foldKey={`updates:${campaignId}:${page.id}`}
+              noun="update"
+              listClassName="flex flex-col gap-2"
+              rows={view.updates.map((v) => ({ chapter: v.update.chapter, waiting: v.update.status === "proposed", node: updateItem(v) }))}
+            />
           </section>
         </div>
       )}
@@ -736,7 +766,14 @@ export async function EntityView({ scope, slug, tab: tabParam }: { scope: Scope;
                 What {page.name} knows
               </h2>
             </div>
-            {profile.knows.length === 0 ? <p className="text-faint">Nothing recorded yet.</p> : <ul className="flex flex-col gap-3">{knowsNewest.map((u) => knowItem(u))}</ul>}
+            {profile.knows.length === 0 ? <p className="text-faint">Nothing recorded yet.</p> : (
+              <ByChapter
+                foldKey={`knows:${campaignId}:${page.id}`}
+                noun="thing"
+                listClassName="flex flex-col gap-3"
+                rows={knowsNewest.map((u) => ({ chapter: u.chapter, waiting: u.status === "proposed", node: knowItem(u) }))}
+              />
+            )}
           </section>
         </div>
       )}

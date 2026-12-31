@@ -179,6 +179,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **Folding chapters (2026-12-31, Parker asked):** `Fold` and `FoldControls` (`apps/web/components/fold.tsx`) fold chapters and scenes on the campaign Timeline and Story so far. The latest chapter starts open; on the Timeline only its latest scene does. The browser holds the open state (an auto-refresh never changes it, Back restores it); a `#ch-N` or `#scene-<id>` link opens its target, and printing opens everything. Browser check: `node e2e/folds.mjs` in `apps/web` (build mcp and web first).
 
+- **Long pages** (2026-12-31, Parker picked all six from a page review): an entity page's Appearances shows the latest `RECENT_SCENES` (5) and folds the rest by chapter; its Updates and knows tabs fold by chapter (`ByChapter` in `components/by-chapter.tsx`; the newest chapter and any with something waiting start open, short lists stay flat). Wiki types fold (start open; the search is part of the fold key, so a search opens its hits) and cards are compact on phones. A closed hover card is `display: none`, so it never widens a phone page. `updateChecks` on a death naming several characters (victim and killer) asks for the one who died instead of telling the GM to mark each dead. Browser check: `node e2e/long-pages.mjs` in `apps/web`. Test: `test/coherence-phase1.test.ts`.
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres

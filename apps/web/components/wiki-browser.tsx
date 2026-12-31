@@ -5,6 +5,7 @@ import { app, basePath, wikiView, reviewQueue } from "@/lib/server";
 import { setWorldAsOf } from "@/app/actions";
 import { ActionForm } from "./action-form";
 import { CopyButton } from "./copy-button";
+import { Fold, FoldControls } from "./fold";
 import { QuickJumpInput } from "./quick-jump";
 import { SearchGlyph } from "./nav-link";
 
@@ -206,19 +207,14 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
       ) : layout === "tree" ? (
         <PageTree rows={sorted} base={base} pc={pc} />
       ) : (
-        groups.map(([t, rows]) => (
-          <section key={t} aria-labelledby={groups.length > 1 ? `g-${t}` : undefined} className="flex flex-col gap-3">
-            {groups.length > 1 && (
-              <div className="flex items-baseline justify-between gap-3 border-b border-line pb-1.5">
-                <h2 id={`g-${t}`} className="flex items-baseline gap-2 font-serif text-[24px] font-semibold">
-                  {TYPE_PLURAL[t]} <span className="font-sans text-[13px] font-normal text-faint">{rows.length}</span>
-                </h2>
-                <Link href={`${base}/new?type=${t}`} className="link text-[13px]" aria-label={`New ${TYPE_LABEL[t].toLowerCase()} page`}>
-                  + New {TYPE_LABEL[t].toLowerCase()}
-                </Link>
-              </div>
-            )}
-            {list ? (
+        <>
+          {groups.length > 1 && (
+            <div className="-mb-2 flex flex-wrap gap-2">
+              <FoldControls />
+            </div>
+          )}
+          {groups.map(([t, rows]) => {
+            const pages = list ? (
               <ul className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-surface">
                 {rows.map((r) => (
                   <li key={r.entity.id}>
@@ -227,14 +223,38 @@ export async function WikiBrowser({ scope, query, source, type, view }: { scope:
                 ))}
               </ul>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3.5">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-2.5 sm:gap-3.5">
                 {rows.map((r) => (
                   <WikiCard key={r.entity.id} r={r} href={`${base}/e/${r.entity.slug}`} pending={pending.get(r.entity.id)} pc={pc} grouped={groups.length > 1} drafts={draftPills} />
                 ))}
               </div>
-            )}
-          </section>
-        ))
+            );
+            if (groups.length === 1) return <section key={t}>{pages}</section>;
+            return (
+              <section key={t} aria-labelledby={`g-${t}`}>
+                {/* The search is part of the key, so a type folded while browsing opens again when a search finds pages in it. */}
+                <Fold
+                  key={query ?? ""}
+                  foldKey={`wiki:${base}:${t}:${query ?? ""}`}
+                  defaultOpen
+                  summaryClassName="border-b border-line pb-1.5"
+                  heading={
+                    <h2 id={`g-${t}`} className="flex items-baseline gap-2 font-serif text-[24px] font-semibold">
+                      {TYPE_PLURAL[t]} <span className="font-sans text-[13px] font-normal text-faint">{rows.length}</span>
+                    </h2>
+                  }
+                >
+                  <div className="mt-3 flex flex-col gap-3">
+                    {pages}
+                    <Link href={`${base}/new?type=${t}`} className="link w-fit text-[13px]" aria-label={`New ${TYPE_LABEL[t].toLowerCase()} page`}>
+                      + New {TYPE_LABEL[t].toLowerCase()}
+                    </Link>
+                  </div>
+                </Fold>
+              </section>
+            );
+          })}
+        </>
       )}
     </>
   );
@@ -345,13 +365,13 @@ function ToPc({ label }: { label: string }) {
   );
 }
 
-/** The plate at the top of a wiki card: the page's image, or its initial on a tinted ground. */
+/** The plate at the top of a wiki card (at its left on a phone, to keep the card short): the page's image, or its initial on a tinted ground. */
 function Plate({ e }: { e: Entity }) {
   if (e.image)
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={imageUrl(e.image)} alt="" className="h-28 w-full object-cover" loading="lazy" />;
+    return <img src={imageUrl(e.image)} alt="" className="w-20 shrink-0 object-cover sm:h-28 sm:w-full" loading="lazy" />;
   return (
-    <span aria-hidden className="flex h-20 w-full items-center justify-center bg-accent-tint font-serif text-[34px] font-semibold text-accent-ink/70">
+    <span aria-hidden className="flex w-14 shrink-0 items-center justify-center bg-accent-tint font-serif text-[24px] sm:h-20 sm:w-full sm:text-[34px] font-semibold text-accent-ink/70">
       {e.name.replace(/^(the|a|an)\s+/i, "").charAt(0).toUpperCase()}
     </span>
   );
@@ -364,17 +384,17 @@ function WikiCard({ r, href, pending, pc, grouped, drafts }: { r: WikiRow; href:
   return (
     <Link
       href={href}
-      className={`flex flex-col overflow-hidden rounded-md border text-ink hover:border-accent ${unverified ? "border-dashed border-warn-dash bg-warn-tint" : "border-line bg-surface"}`}
+      className={`flex overflow-hidden rounded-md border text-ink sm:flex-col hover:border-accent ${unverified ? "border-dashed border-warn-dash bg-warn-tint" : "border-line bg-surface"}`}
     >
       <Plate e={e} />
-      <span className="flex flex-1 flex-col gap-1.5 border-t border-line-soft px-[18px] pt-3 pb-4">
+      <span className="flex min-w-0 flex-1 flex-col gap-1 border-l border-line-soft px-3.5 py-2.5 sm:gap-1.5 sm:border-t sm:border-l-0 sm:px-[18px] sm:pt-3 sm:pb-4">
         {(!grouped || flagged) && (
           <span className="flex justify-between gap-2 text-xs">
             <span className="caps text-[11px]">{grouped ? "" : TYPE_LABEL[e.type]}</span>
             <Flag e={e} p={pending} drafts={drafts} />
           </span>
         )}
-        <b className="font-serif text-[21px] leading-snug font-semibold">{e.name}</b>
+        <b className="font-serif text-[18px] leading-snug sm:text-[21px] font-semibold">{e.name}</b>
         {toPc && <ToPc label={toPc} />}
         {line && <span className="line-clamp-2 text-muted">{line}</span>}
         <Why m={r.match} />
