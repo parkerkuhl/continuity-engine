@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { TimelineChapter, UpdateView } from "@continuity/core";
+import { Fold, FoldControls } from "@/components/fold";
 import { HistoryList, StoryStarts } from "@/components/timeline";
 import { LockIcon } from "@/components/icons";
 import { Markdown } from "@/components/markdown";
@@ -53,63 +54,106 @@ function Saved({ rows, base }: { rows: UpdateView[]; base: string }) {
   );
 }
 
-function Chapter({ ch, base, current }: { ch: TimelineChapter; base: string; current: boolean }) {
+/** One chapter, folded to its title bar unless `open`. Its scenes fold too: only the latest logged one starts open. */
+function Chapter({ ch, base, campaignId, current, open, latestId }: { ch: TimelineChapter; base: string; campaignId: string; current: boolean; open: boolean; latestId?: string }) {
   return (
-    <section id={`ch-${ch.number}`} aria-label={`Chapter ${ch.number}`} className="overflow-hidden rounded-xl border border-line bg-surface">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line bg-subtle px-5 py-3">
-        <h2 className="font-serif text-xl font-semibold">
-          Chapter {ch.number}
-          {ch.title && <span className="font-normal"> · {ch.title}</span>}
-        </h2>
-        {ch.closed ? <span className="pill bg-sunken text-muted">Closed</span> : current && <span className="pill bg-accent-soft text-accent-ink">Now playing</span>}
-      </div>
-      {ch.summary.trim() && (
-        <div className="border-b border-line-soft px-5 py-3">
-          <Markdown>{ch.summary}</Markdown>
-        </div>
-      )}
-      <ol>
-        {ch.scenes.map((sc) => (
-          <li key={sc.id} id={`scene-${sc.id}`} className="flex flex-col gap-2 border-b border-line-soft px-5 py-4 last:border-b-0">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <h3 className="font-semibold">
-                Scene {sc.number}
-                {sc.place && (
-                  <>
-                    {" "}
-                    at{" "}
-                    <Link href={`${base}/e/${sc.place.slug}`} className="link">
-                      {sc.place.name}
-                    </Link>
-                  </>
-                )}
-              </h3>
-              <span className="text-xs text-faint">{sceneLabel({ chapter: ch.number, number: sc.number })}</span>
-              {!sc.logged && <span className="pill bg-warn-soft text-warn">Not logged yet</span>}
-            </div>
-            {sc.present.length > 0 && (
-              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[12.5px]">
-                <span className="text-faint">Present</span>
-                {sc.present.map((p) => (
-                  <Link key={p.id} href={`${base}/e/${p.slug}`} className="text-accent-ink underline decoration-accent/30 underline-offset-2 hover:text-accent">
-                    {p.name}
-                  </Link>
-                ))}
-              </div>
-            )}
-            {sc.summary.trim() && <Markdown>{sc.summary}</Markdown>}
-            {(sc.logged || sc.updates.length > 0) && <Saved rows={sc.updates} base={base} />}
-          </li>
-        ))}
-        {ch.loose.length > 0 && (
-          <li className="flex flex-col gap-2 px-5 py-4">
-            <h3 className="font-semibold text-muted">Outside a scene</h3>
-            <Saved rows={ch.loose} base={base} />
-          </li>
+    <section aria-label={`Chapter ${ch.number}`}>
+      <Fold
+        id={`ch-${ch.number}`}
+        foldKey={`timeline:${campaignId}:${ch.number}`}
+        defaultOpen={open}
+        className="overflow-hidden rounded-xl border border-line bg-surface"
+        summaryClassName="bg-subtle px-5 py-3"
+        heading={
+          <>
+            <h2 className="font-serif text-xl font-semibold">
+              Chapter {ch.number}
+              {ch.title && <span className="font-normal"> · {ch.title}</span>}
+            </h2>
+            {ch.closed ? <span className="pill bg-sunken text-muted">Closed</span> : current && <span className="pill bg-accent-soft text-accent-ink">Now playing</span>}
+            <span className="text-[13px] text-muted">
+              {ch.scenes.length} scene{ch.scenes.length === 1 ? "" : "s"}
+            </span>
+          </>
+        }
+      >
+        {ch.summary.trim() && (
+          <div className="border-t border-line px-5 py-3">
+            <Markdown>{ch.summary}</Markdown>
+          </div>
         )}
-        {!ch.scenes.length && !ch.loose.length && <li className="px-5 py-4 text-[13px] text-faint">No scenes yet.</li>}
-      </ol>
+        <ol className="border-t border-line">
+          {ch.scenes.map((sc) => (
+            <li key={sc.id} className="border-b border-line-soft last:border-b-0">
+              <Fold
+                id={`scene-${sc.id}`}
+                foldKey={`timeline:${sc.id}`}
+                defaultOpen={sc.id === latestId || !sc.logged}
+                summaryClassName="px-5 py-3"
+                heading={
+                  <>
+                    <h3 className="font-semibold">
+                      Scene {sc.number}
+                      {sc.place && <> at {sc.place.name}</>}
+                    </h3>
+                    <span className="hidden text-xs text-faint sm:inline">{sceneLabel({ chapter: ch.number, number: sc.number })}</span>
+                    {sc.updates.length > 0 && <span className="text-xs text-faint">{sc.updates.length} saved</span>}
+                    {!sc.logged && <span className="pill bg-warn-soft text-warn">Not logged yet</span>}
+                  </>
+                }
+              >
+                <div className="flex flex-col gap-2 px-5 pb-4">
+                  {(sc.place || sc.present.length > 0) && (
+                    <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[12.5px]">
+                      {sc.place && (
+                        <>
+                          <span className="text-faint">Place</span>
+                          <PageLink page={sc.place} base={base} />
+                        </>
+                      )}
+                      {sc.present.length > 0 && <span className="text-faint">Present</span>}
+                      {sc.present.map((p) => (
+                        <PageLink key={p.id} page={p} base={base} />
+                      ))}
+                    </div>
+                  )}
+                  {sc.summary.trim() && <Markdown>{sc.summary}</Markdown>}
+                  {(sc.logged || sc.updates.length > 0) && <Saved rows={sc.updates} base={base} />}
+                </div>
+              </Fold>
+            </li>
+          ))}
+          {ch.loose.length > 0 && (
+            <li>
+              <Fold
+                foldKey={`timeline:${campaignId}:${ch.number}:loose`}
+                defaultOpen={false}
+                summaryClassName="px-5 py-3"
+                heading={
+                  <>
+                    <h3 className="font-semibold text-muted">Outside a scene</h3>
+                    <span className="text-xs text-faint">{ch.loose.length} saved</span>
+                  </>
+                }
+              >
+                <div className="px-5 pb-4">
+                  <Saved rows={ch.loose} base={base} />
+                </div>
+              </Fold>
+            </li>
+          )}
+          {!ch.scenes.length && !ch.loose.length && <li className="px-5 py-4 text-[13px] text-faint">No scenes yet.</li>}
+        </ol>
+      </Fold>
     </section>
+  );
+}
+
+function PageLink({ page, base }: { page: { name: string; slug: string }; base: string }) {
+  return (
+    <Link href={`${base}/e/${page.slug}`} className="text-accent-ink underline decoration-accent/30 underline-offset-2 hover:text-accent">
+      {page.name}
+    </Link>
   );
 }
 
@@ -130,33 +174,52 @@ export default async function CampaignTimelinePage({ params }: { params: Promise
           <h1 className="page-title">Timeline</h1>
           <p className="mt-1.5 max-w-[70ch] text-muted">The world&apos;s history, then every chapter and scene of this campaign with what was saved in it, in story order.</p>
         </div>
-        {t.latest && (
-          <a href={`#scene-${t.latest.id}`} className="btn btn-sm">
-            Latest scene: {sceneLabel(t.latest)}
-          </a>
+        {t.chapters.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <FoldControls />
+            {t.latest && (
+              <a href={`#scene-${t.latest.id}`} className="btn btn-sm">
+                Latest scene: {sceneLabel(t.latest)}
+              </a>
+            )}
+          </div>
         )}
       </div>
 
-      <details open={t.chapters.every((ch) => !ch.scenes.length)} className="group rounded-xl border border-line bg-surface px-6 py-4">
-        <summary className="flex cursor-pointer list-none items-baseline gap-2 [&::-webkit-details-marker]:hidden">
-          <h2 className="section-title">Before the story</h2>
-          <span className="text-[13px] text-muted">
-            {t.world.entries.length} entr{t.world.entries.length === 1 ? "y" : "ies"}
-          </span>
-          <span className="ml-auto text-[13px] text-accent group-open:hidden">Show</span>
-          <span className="ml-auto hidden text-[13px] text-accent group-open:inline">Hide</span>
-        </summary>
+      <Fold
+        foldKey={`timeline:${campaignId}:before`}
+        defaultOpen={t.chapters.every((ch) => !ch.scenes.length)}
+        className="rounded-xl border border-line bg-surface px-6 py-4"
+        heading={
+          <>
+            <h2 className="section-title">Before the story</h2>
+            <span className="text-[13px] text-muted">
+              {t.world.entries.length} entr{t.world.entries.length === 1 ? "y" : "ies"}
+            </span>
+          </>
+        }
+      >
         <div className="mt-4">
           <HistoryList scope={scope} tl={t.world} path={`${base}/timeline`} />
         </div>
-      </details>
+      </Fold>
 
       <StoryStarts asOf={t.world.asOf} />
 
       {t.chapters.length === 0 ? (
         <p className="text-muted">No scenes yet. They show here as the GM logs them.</p>
       ) : (
-        t.chapters.map((ch) => <Chapter key={ch.number} ch={ch} base={base} current={ch.number === c.currentChapter} />)
+        t.chapters.map((ch) => (
+          <Chapter
+            key={ch.number}
+            ch={ch}
+            base={base}
+            campaignId={campaignId}
+            current={ch.number === c.currentChapter}
+            open={ch.number === c.currentChapter || ch.number === t.latest?.chapter}
+            latestId={t.latest?.id}
+          />
+        ))
       )}
 
       {t.hiddenUpdates > 0 && (

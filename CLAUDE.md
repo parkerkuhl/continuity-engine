@@ -177,6 +177,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **Database connections (2026-12-31, Parker asked for the fix):** the hosted app talks to Supabase's shared pooler in transaction mode (port 6543; `pgConnection` in `db-pg.ts` moves a session URL there) through `pg`, because session mode's 15-client limit made page loads fail. Never rely on session state in Postgres code, and don't go back to postgres.js: it pipelines, which can hang or mix up rows in this mode. `postgres` stays a dev dependency for tests. Tests: `test/pg-pooler.test.ts`, `test:pooled`. See `docs/remote.md` "Database connections".
 
+- **Folding chapters (2026-12-31, Parker asked):** `Fold` and `FoldControls` (`apps/web/components/fold.tsx`) fold chapters and scenes on the campaign Timeline and Story so far. The latest chapter starts open; on the Timeline only its latest scene does. The browser holds the open state (an auto-refresh never changes it, Back restores it); a `#ch-N` or `#scene-<id>` link opens its target, and printing opens everything. Browser check: `node e2e/folds.mjs` in `apps/web` (build mcp and web first).
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres
