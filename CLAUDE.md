@@ -175,6 +175,8 @@ Scope and checks: SPEC "Milestone 8". Setup and layout: `docs/remote.md`.
 
 - **PC lookup and backups (2026-12-30, Parker asked for both):** `RulesEngine.pcEntity` tries the PC sheet's whole name, then the part before a bracket, then before the first comma; when none matches a page, `open_campaign` warns and the dashboard's Player character card says so. Daily backup: `apps/web/app/cron/backup/route.ts` (scheduled in `apps/web/vercel.json`, `CRON_SECRET`) runs `backupFiles` and `pushBackup` (`packages/core/src/backup.ts`) to commit every world's and campaign's Markdown export to a private GitHub repository; setup in `docs/remote.md`. Tests: `test/pc-lookup.test.ts`, `test/backup.test.ts`.
 
+- **Database connections (2026-12-31, Parker asked for the fix):** the hosted app talks to Supabase's shared pooler in transaction mode (port 6543; `pgConnection` in `db-pg.ts` moves a session URL there) through `pg`, because session mode's 15-client limit made page loads fail. Never rely on session state in Postgres code, and don't go back to postgres.js: it pipelines, which can hang or mix up rows in this mode. `postgres` stays a dev dependency for tests. Tests: `test/pg-pooler.test.ts`, `test:pooled`. See `docs/remote.md` "Database connections".
+
 Acceptance checks:
 
 - [x] The core test suite passes on both SQLite and Postgres

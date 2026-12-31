@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, afterEach } from "vitest";
 import { PgStorage, SqliteStorage, type WriteMeta } from "../src";
+import { startTransactionPooler } from "./transaction-pooler";
 
 export const AI: WriteMeta = { author: "ai" };
 export const USER: WriteMeta = { author: "user" };
@@ -12,6 +13,7 @@ export type TestStorage = SqliteStorage | PgStorage;
  * Which backend the suite runs on (Milestone 8 runs every core test on both):
  * - unset or `sqlite`: SQLite in memory (the default)
  * - `pglite`: embedded Postgres in memory
+ * - `pooled`: the production driver (`pg`) over a stand-in for Supabase's transaction-mode pooler, on embedded Postgres
  * - `postgres`: a real server at `CONTINUITY_TEST_PG_URL`; each store gets its own new database
  */
 export const BACKEND = process.env.CONTINUITY_TEST_BACKEND ?? "sqlite";
@@ -39,7 +41,12 @@ export async function openStore(): Promise<TestStorage> {
   let store: TestStorage;
   if (BACKEND === "sqlite") store = SqliteStorage.open(":memory:");
   else if (BACKEND === "pglite") store = await PgStorage.open("pglite:");
-  else if (BACKEND === "postgres") {
+  else if (BACKEND === "pooled") {
+    const pooler = await startTransactionPooler();
+    store = await PgStorage.open(pooler.url);
+    const close = store.close.bind(store);
+    store.close = () => close().then(pooler.close);
+  } else if (BACKEND === "postgres") {
     const base = process.env.CONTINUITY_TEST_PG_URL;
     if (!base) throw new Error("CONTINUITY_TEST_PG_URL is required for CONTINUITY_TEST_BACKEND=postgres");
     const name = `ce_test_${randomUUID().replace(/-/g, "")}`;
