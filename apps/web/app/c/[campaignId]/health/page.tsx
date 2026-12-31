@@ -1,7 +1,8 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import type { GmHealth } from "@continuity/core";
 import { app, campaignScope, scopeTitle } from "@/lib/server";
+import { Fold } from "@/components/fold";
 import { ago, sceneLabel } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,11 @@ export async function generateMetadata({ params }: { params: Promise<{ campaignI
   return scopeTitle(await campaignScope((await params).campaignId), "GM health");
 }
 
-function Card({ title, ok, children, hint }: { title: string; ok: boolean; children?: ReactNode; hint?: string }) {
+const GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-3.5";
+
+type CardProps = { title: string; ok: boolean; children?: ReactNode; hint?: string };
+
+function Card({ title, ok, children, hint }: CardProps) {
   return (
     <section aria-label={title} className="rounded-xl border border-line bg-surface px-6 py-5">
       <h2 className="flex items-center gap-2 font-serif text-xl font-semibold">
@@ -46,39 +51,37 @@ function DriftCard({ drift }: { drift: Drift }) {
     return w ? Math.round((n / w) * 10000) / 10 : 0;
   };
   return (
-    <div className="col-span-full">
-      <Card
-        title="Voice drift"
-        ok={clean}
-        hint="Stock phrases and avoid-list phrases per 1,000 words, in each scene the GM sent its prose with log_scene. Bars that grow mean the voice is slipping; a new chat should bring them down."
-      >
-        {drift.length === 0 ? (
-          <p className="text-muted">No prose checked yet. It fills in once the GM passes each scene&apos;s narration to log_scene.</p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {drift.length >= 4 && (
-              <p>
-                First half of the checked scenes: <b>{rate(drift.slice(0, half))}</b> per 1,000 words. Second half: <b>{rate(drift.slice(half))}</b>.
-              </p>
-            )}
-            <ol className="flex flex-col gap-1" aria-label="Phrases per 1,000 words, scene by scene">
-              {drift.map((x) => (
-                <li key={x.scene.id} className="grid grid-cols-[72px_1fr_auto] items-center gap-3 text-[13px]">
-                  <span className="text-muted tabular-nums">{sceneLabel(x.scene)}</span>
-                  <span className="h-2.5 rounded-full bg-sunken" aria-hidden>
-                    <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(x.stats.tellsPer1k > 0 ? 2 : 0, (x.stats.tellsPer1k / max) * 100)}%` }} />
-                  </span>
-                  <span className="tabular-nums">
-                    {x.stats.tellsPer1k} <span className="text-faint">· {x.stats.words} words{x.stats.copied.length ? ` · ${x.stats.copied.length} copied` : ""}</span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-            {top.length > 0 && <p className="text-muted">Most used: {top.map(([p, n]) => `“${p}” ×${n}`).join(", ")}</p>}
-          </div>
-        )}
-      </Card>
-    </div>
+    <Card
+      title="Voice drift"
+      ok={clean}
+      hint="Stock phrases and avoid-list phrases per 1,000 words, in each scene the GM sent its prose with log_scene. Bars that grow mean the voice is slipping; a new chat should bring them down."
+    >
+      {drift.length === 0 ? (
+        <p className="text-muted">No prose checked yet. It fills in once the GM passes each scene&apos;s narration to log_scene.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {drift.length >= 4 && (
+            <p>
+              First half of the checked scenes: <b>{rate(drift.slice(0, half))}</b> per 1,000 words. Second half: <b>{rate(drift.slice(half))}</b>.
+            </p>
+          )}
+          <ol className="flex flex-col gap-1" aria-label="Phrases per 1,000 words, scene by scene">
+            {drift.map((x) => (
+              <li key={x.scene.id} className="grid grid-cols-[72px_1fr_auto] items-center gap-3 text-[13px]">
+                <span className="text-muted tabular-nums">{sceneLabel(x.scene)}</span>
+                <span className="h-2.5 rounded-full bg-sunken" aria-hidden>
+                  <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(x.stats.tellsPer1k > 0 ? 2 : 0, (x.stats.tellsPer1k / max) * 100)}%` }} />
+                </span>
+                <span className="tabular-nums">
+                  {x.stats.tellsPer1k} <span className="text-faint">· {x.stats.words} words{x.stats.copied.length ? ` · ${x.stats.copied.length} copied` : ""}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+          {top.length > 0 && <p className="text-muted">Most used: {top.map(([p, n]) => `“${p}” ×${n}`).join(", ")}</p>}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -112,6 +115,70 @@ export default async function HealthPage({ params }: { params: Promise<{ campaig
     </ul>
   );
   const u = h.updates;
+  const cards: ReactElement<CardProps>[] = [
+    <Card key="Continuity checks" title="Continuity checks" ok={!h.checks.length} hint="Quick facts that disagree with what play logged.">
+      {h.checks.length > 0 && list(h.checks.map((c) => <>{c.secret && <span className="pill mr-1.5 bg-secret-tint">secret</span>}{c.text}</>))}
+    </Card>,
+    <Card key="Unlogged scene" title="Unlogged scene" ok={!h.unloggedScene} hint="A scene opened with get_context that was never logged.">
+      {h.unloggedScene && <p>{sceneLabel(h.unloggedScene)} is open. Claude logs it at the start of the next chat.</p>}
+    </Card>,
+    <Card key="Story time" title="Story time" ok={!h.missingStoryTime.length} hint="Logged scenes without a story time, so the story's clock can't move.">
+      {h.missingStoryTime.length > 0 && (
+        <p>
+          {h.missingStoryTime.length} of {h.loggedScenes}: {h.missingStoryTime.slice(-8).map((s) => sceneLabel(s)).join("; ")}
+          {h.missingStoryTime.length > 8 ? " …" : ""}
+        </p>
+      )}
+    </Card>,
+    <Card key="Threads gone quiet" title="Threads gone quiet" ok={!h.staleThreads.length} hint="Open threads untouched for six or more scenes.">
+      {h.staleThreads.length > 0 && list(h.staleThreads.map((t) => <><span className="font-semibold">{t.thread.title}</span> <span className="text-faint">({t.scenesSince} scenes)</span></>))}
+    </Card>,
+    <Card key="Voice cards" title="Voice cards" ok={!h.missingVoice.length && !h.looseVoice.length} hint="Recurring characters with no Voice section, or a card that is too long or has no Humor line.">
+      {h.missingVoice.length > 0 && list(h.missingVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes, no card)</span></>))}
+      {h.looseVoice.length > 0 && list(h.looseVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.issues.join("; ")})</span></>))}
+    </Card>,
+    <Card key="Off-screen agendas" title="Off-screen agendas" ok={!h.missingAgendas.length} hint="Recurring characters with no agenda in the GM notes.">
+      {h.missingAgendas.length > 0 && list(h.missingAgendas.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes)</span></>))}
+    </Card>,
+    <Card key="To the PC labels" title="To the PC labels" ok={!h.missingToPc.length} hint="Characters with no short label for what they are to the PC.">
+      {h.missingToPc.length > 0 && <p>{h.missingToPc.map((e, i) => <span key={e.id}>{i > 0 && ", "}{page(e)}</span>)}</p>}
+    </Card>,
+    <Card key="Canon pages" title="Canon pages" ok={!h.thinCanon.length} hint="Canon characters whose page still lacks canon detail. Claude fills them from the setting's files before they next speak or act.">
+      {h.thinCanon.length > 0 && list(h.thinCanon.map((x) => <>{page(x.entity)} <span className="text-faint">(missing {x.missing.join(", ")})</span></>))}
+    </Card>,
+    <Card
+      key="Voice refreshes"
+      title="Voice refreshes"
+      ok={!h.voiceRefreshes.length || h.voiceRefreshes.some((x) => x.count > 0)}
+      hint="How often Claude re-read the voice mid-scene with refresh_voice (it should every third reply in a long scene)."
+    >
+      {h.voiceRefreshes.length === 0 ? (
+        <p className="text-muted">No scenes yet.</p>
+      ) : (
+        list(
+          h.voiceRefreshes.slice(-8).map((x) => (
+            <>
+              {sceneLabel(x.scene)}
+              {!x.scene.logged && " (open)"}: {x.count === 0 ? "none" : x.count === 1 ? "once" : `${x.count} times`}
+              {x.last && <span className="text-faint"> (last {ago(x.last)})</span>}
+            </>
+          )),
+        )
+      )}
+    </Card>,
+    <Card key="Updates" title="Updates" ok={!u.proposed} hint="The review backlog, and how often the GM replaces old updates instead of stacking new ones.">
+      {list([
+        <>{u.live} live update{u.live === 1 ? "" : "s"}, {u.proposed ? <Link href={`${base}/review`} className="link">{u.proposed} waiting for review</Link> : "none waiting for review"}</>,
+        <>{u.superseding} replace an older one; {u.superseded} superseded, {u.retracted} retracted or retconned</>,
+        <>{u.missingStoryTime} live update{u.missingStoryTime === 1 ? "" : "s"} with no story time</>,
+      ])}
+    </Card>,
+    <Card key="Voice audit" title="Voice audit" ok={!h.voice || h.voice.scenesSinceAudit < h.voice.every} hint={h.voice ? `Due every ${h.voice.every} scenes and at each chapter opening.` : "No voice anchor set yet."}>
+      {h.voice && <p>{h.voice.scenesSinceAudit} scene{h.voice.scenesSinceAudit === 1 ? "" : "s"} since the last audit.</p>}
+    </Card>,
+  ];
+  const problems = cards.filter((x) => !x.props.ok);
+  const fine = cards.filter((x) => x.props.ok);
   return (
     <>
       <div>
@@ -121,68 +188,32 @@ export default async function HealthPage({ params }: { params: Promise<{ campaig
           also show up in what Claude reads before a scene.
         </p>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3.5">
-        <Card title="Continuity checks" ok={!h.checks.length} hint="Quick facts that disagree with what play logged.">
-          {h.checks.length > 0 && list(h.checks.map((c) => <>{c.secret && <span className="pill mr-1.5 bg-secret-tint">secret</span>}{c.text}</>))}
-        </Card>
-        <Card title="Unlogged scene" ok={!h.unloggedScene} hint="A scene opened with get_context that was never logged.">
-          {h.unloggedScene && <p>{sceneLabel(h.unloggedScene)} is open. Claude logs it at the start of the next chat.</p>}
-        </Card>
-        <Card title="Story time" ok={!h.missingStoryTime.length} hint="Logged scenes without a story time, so the story's clock can't move.">
-          {h.missingStoryTime.length > 0 && (
-            <p>
-              {h.missingStoryTime.length} of {h.loggedScenes}: {h.missingStoryTime.slice(-8).map((s) => sceneLabel(s)).join("; ")}
-              {h.missingStoryTime.length > 8 ? " …" : ""}
-            </p>
-          )}
-        </Card>
-        <Card title="Threads gone quiet" ok={!h.staleThreads.length} hint="Open threads untouched for six or more scenes.">
-          {h.staleThreads.length > 0 && list(h.staleThreads.map((t) => <><span className="font-semibold">{t.thread.title}</span> <span className="text-faint">({t.scenesSince} scenes)</span></>))}
-        </Card>
-        <Card title="Voice cards" ok={!h.missingVoice.length && !h.looseVoice.length} hint="Recurring characters with no Voice section, or a card that is too long or has no Humor line.">
-          {h.missingVoice.length > 0 && list(h.missingVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes, no card)</span></>))}
-          {h.looseVoice.length > 0 && list(h.looseVoice.map((m) => <>{page(m.entity)} <span className="text-faint">({m.issues.join("; ")})</span></>))}
-        </Card>
-        <Card title="Off-screen agendas" ok={!h.missingAgendas.length} hint="Recurring characters with no agenda in the GM notes.">
-          {h.missingAgendas.length > 0 && list(h.missingAgendas.map((m) => <>{page(m.entity)} <span className="text-faint">({m.scenes} scenes)</span></>))}
-        </Card>
-        <Card title="To the PC labels" ok={!h.missingToPc.length} hint="Characters with no short label for what they are to the PC.">
-          {h.missingToPc.length > 0 && <p>{h.missingToPc.map((e, i) => <span key={e.id}>{i > 0 && ", "}{page(e)}</span>)}</p>}
-        </Card>
-        <Card title="Canon pages" ok={!h.thinCanon.length} hint="Canon characters whose page still lacks canon detail. Claude fills them from the setting's files before they next speak or act.">
-          {h.thinCanon.length > 0 && list(h.thinCanon.map((x) => <>{page(x.entity)} <span className="text-faint">(missing {x.missing.join(", ")})</span></>))}
-        </Card>
-        <Card
-          title="Voice refreshes"
-          ok={!h.voiceRefreshes.length || h.voiceRefreshes.some((x) => x.count > 0)}
-          hint="How often Claude re-read the voice mid-scene with refresh_voice (it should every third reply in a long scene)."
+      {problems.length > 0 ? (
+        <div className={GRID}>{problems}</div>
+      ) : (
+        <p className="text-muted">Nothing needs fixing right now.</p>
+      )}
+      <DriftCard drift={h.drift} />
+      {fine.length > 0 && (
+        <Fold
+          foldKey={`health:${campaignId}:fine`}
+          defaultOpen={false}
+          className="rounded-xl border border-line bg-surface px-6 py-4"
+          heading={
+            <>
+              <h2 className="font-serif text-xl font-semibold">
+                <span aria-hidden className="text-faint">
+                  ✓
+                </span>{" "}
+                {fine.length} check{fine.length === 1 ? " is" : "s are"} fine
+              </h2>
+              <span className="min-w-0 text-[13px] text-muted">{fine.map((x) => x.props.title).join(", ")}</span>
+            </>
+          }
         >
-          {h.voiceRefreshes.length === 0 ? (
-            <p className="text-muted">No scenes yet.</p>
-          ) : (
-            list(
-              h.voiceRefreshes.slice(-8).map((x) => (
-                <>
-                  {sceneLabel(x.scene)}
-                  {!x.scene.logged && " (open)"}: {x.count === 0 ? "none" : x.count === 1 ? "once" : `${x.count} times`}
-                  {x.last && <span className="text-faint"> (last {ago(x.last)})</span>}
-                </>
-              )),
-            )
-          )}
-        </Card>
-        <Card title="Updates" ok={!u.proposed} hint="The review backlog, and how often the GM replaces old updates instead of stacking new ones.">
-          {list([
-            <>{u.live} live update{u.live === 1 ? "" : "s"}, {u.proposed ? <Link href={`${base}/review`} className="link">{u.proposed} waiting for review</Link> : "none waiting for review"}</>,
-            <>{u.superseding} replace an older one; {u.superseded} superseded, {u.retracted} retracted or retconned</>,
-            <>{u.missingStoryTime} live update{u.missingStoryTime === 1 ? "" : "s"} with no story time</>,
-          ])}
-        </Card>
-        <Card title="Voice audit" ok={!h.voice || h.voice.scenesSinceAudit < h.voice.every} hint={h.voice ? `Due every ${h.voice.every} scenes and at each chapter opening.` : "No voice anchor set yet."}>
-          {h.voice && <p>{h.voice.scenesSinceAudit} scene{h.voice.scenesSinceAudit === 1 ? "" : "s"} since the last audit.</p>}
-        </Card>
-        <DriftCard drift={h.drift} />
-      </div>
+          <div className={`mt-4 ${GRID}`}>{fine}</div>
+        </Fold>
+      )}
     </>
   );
 }

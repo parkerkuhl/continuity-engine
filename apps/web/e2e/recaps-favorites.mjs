@@ -46,7 +46,7 @@ try {
   await page.reload();
   console.log("status after approve:", await page.getByText("Approved", { exact: true }).count());
   await page.screenshot({ path: `${out}/story-after.png`, fullPage: true });
-  await page.goto(`${base}/c/${campaignId}#voice`);
+  await page.goto(`${base}/c/${campaignId}/voice`);
   await page.getByRole("button", { name: "Pin" }).first().click();
   await page.getByText("Pinned. It comes back").waitFor();
   await page.getByText("Add a favorite").click();
@@ -54,7 +54,7 @@ try {
   await page.getByRole("button", { name: "Save favorite" }).click();
   await page.getByText("Favorite saved.").waitFor();
   await page.reload();
-  await page.locator("#voice").screenshot({ path: `${out}/voice.png` });
+  await page.locator("#passages").screenshot({ path: `${out}/voice.png` });
   const listed = await page.locator('[aria-label="Favorite passages"] blockquote').count();
   console.log("favorites listed:", listed);
   if (listed !== 3) throw new Error(`expected 3 favorites, saw ${listed}`);
