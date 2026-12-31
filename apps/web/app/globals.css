@@ -296,11 +296,13 @@ body {
     @apply relative inline;
   }
   .hovercard {
-    @apply invisible absolute top-full left-0 z-40 mt-1 flex w-72 max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-surface px-3.5 py-2.5 font-sans text-[13px] leading-snug text-ink not-italic opacity-0 shadow-lg transition-opacity delay-150;
+    /* display: none while closed, so a closed card never makes a phone page scroll sideways. */
+    @apply absolute top-full left-0 z-40 mt-1 hidden w-72 max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-surface px-3.5 py-2.5 font-sans text-[13px] leading-snug text-ink not-italic shadow-lg;
+    animation: hovercard-in 150ms 150ms both;
   }
   .hovercard-wrap:hover > .hovercard,
   .hovercard-wrap:focus-within > .hovercard {
-    @apply visible opacity-100;
+    @apply sm:flex;
   }
   .hovercard-head {
     @apply flex items-baseline justify-between gap-2;
@@ -366,6 +368,11 @@ details[data-fold] {
   scroll-margin-top: 5.5rem;
 }
 
+@keyframes hovercard-in {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes nav-progress {
   from { transform: translateX(-100%); }
   to { transform: translateX(300%); }

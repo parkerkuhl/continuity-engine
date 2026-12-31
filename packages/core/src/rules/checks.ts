@@ -3,7 +3,7 @@
  * update types), never from reading the prose. They don't refuse anything; they tell the GM where the scene and the
  * wiki disagree so it can fix one of them in the same turn.
  */
-import type { Campaign, Entity, Storage } from "../storage/types";
+import type { Campaign, Entity, Storage, Update } from "../storage/types";
 import { describeFacts, effectiveFacts } from "./facts";
 
 export interface ContinuityCheck {
@@ -62,6 +62,19 @@ export async function presenceChecks(storage: Storage, campaign: Campaign, prese
   return out;
 }
 
+/** The earlier death update that was about this character: one naming only them, or any naming them once they are marked dead. */
+async function earlierDeath(storage: Storage, campaign: Campaign, c: Entity, before: number, dead: boolean): Promise<Update | null> {
+  const updates = await storage.listUpdates(campaign.id, { entityId: c.id, status: ["confirmed", "proposed"] });
+  for (const u of updates) {
+    if (u.type !== "death" || u.seq >= before) continue;
+    if (dead) return u;
+    let characters = 0;
+    for (const id of u.entityIds) if ((await storage.getEntity(id))?.type === "character") characters++;
+    if (characters === 1) return u;
+  }
+  return null;
+}
+
 /**
  * Checks on one stored update against quick facts: a death logged for someone already dead, and a death,
  * item hand-over or faction shift whose quick fact still says otherwise.
@@ -80,13 +93,31 @@ export async function updateChecks(
   }
   const characters = entities.filter((e) => e.type === "character");
   if (update.type === "death") {
+    // A death update also tags whoever was involved (the killer, a witness), and nothing stored says who died. So with
+    // several characters, only the status facts tell them apart, and the living ones are never told to be dead.
+    const rows = [];
     for (const c of characters) {
-      const now = await factValue(storage, c, campaign, "status", pcId);
-      const earlier = (await storage.listUpdates(campaign.id, { entityId: c.id, status: ["confirmed", "proposed"] })).find((u) => u.type === "death" && u.seq < update.seq);
-      if (earlier) {
-        out.push({ kind: "already_dead", entity: brief(c), secret: !!now?.secret, text: `Update #${update.seq} logs a death for ${c.name}, whose death was already logged in #${earlier.seq}. If this is someone else, tag them instead; if #${earlier.seq} was wrong, pass supersedes.` });
-      } else if (now?.fact.value !== "dead") {
-        out.push({ kind: "fact_not_updated", entity: brief(c), secret: !!now?.secret, text: `Update #${update.seq} logs a death, but ${c.name}'s status quick fact isn't dead. Set it with edit_entity facts {"status": "dead"}.` });
+      const status = await factValue(storage, c, campaign, "status", pcId);
+      const dead = status?.fact.value === "dead";
+      const earlier = await earlierDeath(storage, campaign, c, update.seq, dead);
+      rows.push({ c, dead, earlier, secret: !!status?.secret });
+    }
+    const fresh = rows.filter((r) => !r.earlier);
+    if (!fresh.some((r) => r.dead)) {
+      for (const { c, earlier, secret } of rows) {
+        if (earlier) out.push({ kind: "already_dead", entity: brief(c), secret, text: `Update #${update.seq} logs a death for ${c.name}, whose death was already logged in #${earlier.seq}. If this is someone else, tag them instead; if #${earlier.seq} was wrong, pass supersedes.` });
+      }
+      if (rows.length === 1 && fresh.length === 1) {
+        const { c, secret } = fresh[0]!;
+        out.push({ kind: "fact_not_updated", entity: brief(c), secret, text: `Update #${update.seq} logs a death, but ${c.name}'s status quick fact isn't dead. Set it with edit_entity facts {"status": "dead"}.` });
+      } else if (fresh.length === rows.length && rows.length > 1) {
+        const about = rows.find((r) => r.c.id !== pcId) ?? rows[0]!;
+        out.push({
+          kind: "fact_not_updated",
+          entity: brief(about.c),
+          secret: rows.some((r) => r.secret),
+          text: `Update #${update.seq} logs a death and names ${rows.map((r) => r.c.name).join(", ")}, but none of them has a status quick fact of dead. Set it with edit_entity facts {"status": "dead"} on the one who died only.`,
+        });
       }
     }
   }

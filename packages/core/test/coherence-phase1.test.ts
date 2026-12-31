@@ -158,6 +158,37 @@ describe("Continuity checks", () => {
     expect(again.checks[1]!.text).toMatch(/already logged in #1/);
   });
 
+  it("a death that also tags the killer never says the killer should be marked dead", async () => {
+    const g = await game();
+    const kill = (victim: string) => ({
+      updates: [{ entities: [victim, "marro"], type: "death" as const, severity: "major" as const, body: `Marro kills ${victim}.`, knows: ["Marro"] }],
+    });
+    await g.ctx(["Marro", "Hesse", "Rickard Snow"]);
+    const first = await g.log("Marro kills Rickard.", ["Marro", "Rickard Snow"], undefined, kill("rickard-snow"));
+    // Nobody is marked dead yet: one check, on the other character, that asks for the one who died.
+    expect(first.checks.map((x) => [x.kind, x.entity.slug])).toEqual([["fact_not_updated", "rickard-snow"]]);
+    expect(first.checks[0]!.text).toMatch(/on the one who died only/);
+
+    // Once Rickard is marked dead, nothing is left to say about Marro.
+    await g.engine.editEntity({ sessionId: g.sessionId, entity: "rickard-snow", facts: { status: "dead" } });
+    expect((await g.engine.health(g.campaign)).checks.filter((x) => x.text.includes("logs a death"))).toEqual([]);
+
+    // A second killing isn't a second death for Marro.
+    await g.ctx(["Marro", "Hesse"]);
+    const second = await g.log("Marro kills Hesse.", ["Marro", "Hesse"], undefined, kill("hesse"));
+    expect(second.checks.map((x) => [x.kind, x.entity.slug])).toEqual([["fact_not_updated", "hesse"]]);
+
+    // Logging Rickard's death again is still flagged, for Rickard only.
+    await g.ctx(["Marro"]);
+    const again = await g.log("Marro kills Rickard again.", ["Marro"], undefined, kill("rickard-snow"));
+    expect(again.checks.map((x) => [x.kind, x.entity.slug])).toEqual([["already_dead", "rickard-snow"]]);
+
+    // Marro's own death is his first.
+    await g.ctx(["Marro"]);
+    const own = await g.log("Marro dies.", ["Marro"], undefined, { updates: [{ entities: ["marro"], type: "death", severity: "major", body: "Marro dies.", knows: [] }] });
+    expect(own.checks.map((x) => [x.kind, x.entity.slug])).toEqual([["fact_not_updated", "marro"]]);
+  });
+
   it("checks never refuse: the updates are stored", async () => {
     const g = await game();
     await g.ctx(["Marro", "Rickard Snow"]);
