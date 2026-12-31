@@ -24,10 +24,11 @@ import {
   type Result,
   findVoiceSection,
   voiceCardIssues,
+  ruleTargets,
 } from "@continuity/core";
 import { z } from "zod";
 import * as md from "./render";
-import { briefProblems, renderBrief, renderWritten, sceneInput, SceneVoice, type SceneWriter } from "./scene-writer";
+import { briefProblems, renderBrief, renderWritten, sceneInput, SceneVoice, type SceneBrief, type SceneWriter } from "./scene-writer";
 
 export const VERSION = "0.1.0";
 
@@ -868,24 +869,31 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       {
         title: "Write scene",
         description:
-          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself. Read the scene that comes back against the wiki, fix only wrong facts, and post the rest word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice cards and avoid list are added for you, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
+          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself. Read the scene that comes back against the wiki, fix only wrong facts and what its check lists, and post the rest word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice rules, avoid list and the voice cards of everyone in present are added for you, and the scene is checked against them, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
         inputSchema: { campaign_id: campaignId.optional(), voice: SceneVoice.optional().describe("needed without campaign_id; with it, replaces the campaign's own voice"), ...sceneInput },
       },
       ({ campaign_id, voice: given, ...scene }) =>
         guard(async () => {
-          let voice = given;
+          let voice: SceneBrief["voice"] | undefined = given;
           let sessionId: string | null = null;
           if (campaign_id) {
             const s = await session(campaign_id);
             if (!s.ok) return refused(s.refusal);
             sessionId = s.value;
-            const r = await engine.refreshVoice({ sessionId, count: false });
+            const r = await engine.refreshVoice({ sessionId, count: false, present: scene.present, place: scene.place });
             if (!r.ok) return refused(r.refusal);
-            const { voice: own, voiceCards } = r.value.beforeYouWrite;
+            const { voice: own, voiceCards, slipping } = r.value.beforeYouWrite;
             const profile = (await engine.storage.getVoiceAnchor(campaign_id))?.profileMd;
             if (!voice && own) {
+              const c = await engine.sessionCampaign(sessionId);
+              const targets = c.ok ? ruleTargets(await engine.storage.listRulings(c.value.worldId, campaign_id), null) : [];
               voice = {
-                description: [profile, own.interiorLevel && `Interior level: ${own.interiorLevel}`, ...own.voiceRulings.map((v) => v.text)].filter(Boolean).join("\n") || "Match the voice sample.",
+                description: profile || "Match the voice sample.",
+                ...(own.interiorLevel.trim() && { interior: own.interiorLevel }),
+                // The rules that keep slipping go first.
+                rules: [...new Set([...slipping.map((x) => x.text), ...own.voiceRulings.map((v) => v.text)])],
+                watch: targets.flatMap((t) => t.watch.map((phrase) => ({ phrase, rule: t.text }))),
+                patterns: [...new Set(targets.flatMap((t) => t.patterns))],
                 ...(own.sample.trim() && { sample: own.sample }),
                 avoid: [...own.avoid, ...own.habits],
               };

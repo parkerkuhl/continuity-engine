@@ -1046,7 +1046,7 @@ export class RulesEngine {
    * place, or the last logged scene's when none is open. Records no reads and writes no content: it stamps the call on
    * that scene (`voiceRefreshes`, bookkeeping without a `versions` row) so GM health and log_scene can show it ran.
    */
-  async refreshVoice(input: { sessionId: string; count?: boolean }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
+  async refreshVoice(input: { sessionId: string; count?: boolean; present?: string[]; place?: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
@@ -1054,7 +1054,13 @@ export class RulesEngine {
     // write_scene reads the voice for another model; that isn't the GM refreshing it.
     const scene = latest && input.count !== false ? await this.storage.noteVoiceRefresh(latest.id) : latest;
     const pcId = (await this.pcEntity(campaign))?.id ?? null;
-    const ids = scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
+    // write_scene names its own cast: the open scene may be an earlier one, with other people in it.
+    const named: string[] = [];
+    for (const name of input.present ? [...input.present, ...(input.place ? [input.place] : [])] : []) {
+      const r = await this.storage.resolveEntity(campaign.worldId, name, { campaignId: campaign.id });
+      if (r.status === "resolved" && !named.includes(r.entity.id)) named.push(r.entity.id);
+    }
+    const ids = input.present ? named : scene ? [...new Set([...(pcId && scene.presentEntityIds.includes(pcId) ? [pcId] : []), ...scene.presentEntityIds, ...(scene.placeEntityId ? [scene.placeEntityId] : [])])] : [];
     const entities: EntityContext[] = [];
     for (const id of ids) {
       const e = await this.storage.getEntity(id);

@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, sceneSlips, tooShort, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, applyEdits, sceneSlips, tooShort, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -17,21 +17,30 @@ const BRIEF: SceneBrief = {
 };
 const PLAN = JSON.stringify({ beats: ["Ana turns the key over."], input: null });
 const look = (problems: string[] = [], settled: string[] = [], used: string[] = []) => JSON.stringify({ problems, settled, used });
+const edits = (...e: [number, string, string][]) => JSON.stringify({ edits: e.map(([n, find, replace]) => ({ problems: [n], find, replace })) });
 const scene = (first: string) => `${first} ${"word ".repeat(99).trim()}`;
 
-/** A stand-in for OpenRouter that answers in order. A number is an HTTP status; each answer takes `seconds`. */
-function fake(answers: (string | number)[], seconds = 1) {
+/** A stand-in for OpenRouter that answers in order; the voice editor, asked at the same time as the other one, answers from `voice`. A number is an HTTP status; each answer takes `seconds`. */
+function fake(answers: (string | number)[], seconds = 1, voice: (string | number)[] = []) {
   const sent: { messages: { role: string; content: string }[] }[] = [];
+  const voiced: typeof sent = [];
   let clock = 0;
   const fetch = (async (_url: string, init: RequestInit) => {
-    sent.push(JSON.parse(init.body as string));
-    clock += seconds * 1000;
-    const a = answers[sent.length - 1];
+    const body = JSON.parse(init.body as string);
+    let a: string | number | undefined;
+    if (body.messages[0].content.startsWith("You are the line editor")) {
+      voiced.push(body);
+      a = voice[voiced.length - 1] ?? JSON.stringify({ problems: [] });
+    } else {
+      sent.push(body);
+      clock += seconds * 1000;
+      a = answers[sent.length - 1];
+    }
     if (a === undefined) throw new Error("no more answers");
     if (typeof a === "number") return new Response("{}", { status: a });
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: a } }], usage: { cost: 0.01 } }));
   }) as unknown as typeof globalThis.fetch;
-  return { sent, write: openRouterWriter("k", { fetch, now: () => clock }) };
+  return { sent, voiced, write: openRouterWriter("k", { fetch, now: () => clock }) };
 }
 const user = (m: { messages: { content: string }[] }) => m.messages[1]!.content;
 
@@ -41,7 +50,8 @@ describe("the writer", () => {
     const w = await f.write(BRIEF);
     expect(w).toMatchObject({ problems: [], settled: ["key in her hand"], used: ["key turning"], planned: true, corrected: false });
     expect(w.scene).toMatch(/^One\./);
-    expect(w.cost).toBeCloseTo(0.03);
+    expect(w.cost).toBeCloseTo(0.04);
+    expect(w.voiceChecked).toBe(true);
     expect(user(f.sent[1]!)).toContain("Ana turns the key over.");
     expect(user(f.sent[1]!)).not.toContain("Ana refuses.");
     expect(user(f.sent[2]!)).toContain("Ana refuses.");
@@ -54,17 +64,19 @@ describe("the writer", () => {
     expect(user(f.sent[1]!)).toContain("Marro stole the seal. [PRIVATE");
   });
 
-  it("corrects a scene with problems once, and reports what is left", async () => {
-    const f = fake([PLAN, scene("Bad."), look(["wrong name"], [], ["old"]), scene("Good."), look(["still long"], [], ["new"])]);
+  it("fixes problems with small edits, and reports the ones no edit reached", async () => {
+    const f = fake([PLAN, scene("The wrong one waits."), look(["wrong name", "too vague"], [], ["old"]), edits([1, "The wrong one", "Ana"], [2, "not in the scene", "x"])]);
     const w = await f.write(BRIEF);
-    expect(f.sent[3]!.messages.at(-1)!.content).toContain("wrong name");
-    expect(w).toMatchObject({ problems: ["still long"], used: ["new"], corrected: true });
-    expect(w.scene).toMatch(/^Good\./);
+    expect(user(f.sent[3]!)).toContain("1. wrong name\n2. too vague");
+    expect(w).toMatchObject({ problems: ["too vague"], used: ["old"], corrected: true });
+    expect(w.scene).toMatch(/^Ana waits\./);
+    expect(f.sent).toHaveLength(4);
   });
 
-  it("keeps the first scene when the correction fails or loses most of it", async () => {
-    for (const bad of [["Short."], [500, 500]]) {
-      const w = await fake([PLAN, scene("First."), look(["x"]), ...bad]).write(BRIEF);
+  it("keeps the scene when the edits fail or cut most of it", async () => {
+    const first = scene("First.");
+    for (const bad of [500, "no", edits([1, first.slice(0, -5), ""])]) {
+      const w = await fake([PLAN, first, look(["x"]), bad]).write(BRIEF);
       expect(w.scene).toMatch(/^First\./);
       expect(w).toMatchObject({ problems: ["x"], corrected: false });
     }
@@ -76,16 +88,16 @@ describe("the writer", () => {
   });
 
   it("starts no correction when it would pass Claude's time limit", async () => {
-    const f = fake([PLAN, scene("Slow."), look(["x"])], 50);
+    const f = fake([PLAN, scene("Slow."), look(["x"])], 63);
     const w = await f.write(BRIEF);
     expect(f.sent).toHaveLength(3);
     expect(w).toMatchObject({ problems: ["x"], corrected: false });
   });
 
   it("sends slips found by code back for correction, even when the editor sees nothing", async () => {
-    const f = fake([PLAN, scene("She came down from Oldbrook today."), look(), scene("She came down today."), look()]);
+    const f = fake([PLAN, scene("She came down from Oldbrook today."), look(), edits([1, " from Oldbrook", ""])]);
     const w = await f.write(BRIEF);
-    expect(f.sent[3]!.messages.at(-1)!.content).toContain('"Oldbrook" is a made-up name');
+    expect(user(f.sent[3]!)).toContain('"Oldbrook" is a made-up name');
     expect(w).toMatchObject({ problems: [], corrected: true });
   });
 
@@ -96,10 +108,26 @@ describe("the writer", () => {
     expect(w).toMatchObject({ problems: [], corrected: true });
   });
 
-  it("keeps the first scene when the correction breaks more than it fixes", async () => {
-    const w = await fake([PLAN, scene("First."), look(["x"]), scene("Second."), look(["y", "z"])]).write(BRIEF);
+  it("keeps the first scene when a rewrite breaks more than it fixes", async () => {
+    const w = await fake([PLAN, `First. ${"word ".repeat(60)}`, look(["x"]), scene("Second."), look(["y", "z"]), 500]).write(BRIEF);
     expect(w.scene).toMatch(/^First\./);
     expect(w).toMatchObject({ problems: ["x"], corrected: false });
+  });
+
+  it("sends broken voice rules back too, and says when they couldn't be checked", async () => {
+    const f = fake([PLAN, scene("She chews."), look(), edits([1, "She chews. ", ""])], 1, [JSON.stringify({ problems: ["chews twice"] })]);
+    expect(await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["No gesture twice."] } })).toMatchObject({ problems: [], corrected: true });
+    expect(user(f.sent[3]!)).toContain("chews twice");
+    expect(user(f.voiced[0]!)).toContain("1. No gesture twice.");
+    expect(await fake([PLAN, scene("One."), look()], 1, ["no", "no"]).write(BRIEF)).toMatchObject({ problems: [], voiceChecked: false });
+  });
+
+  it("lets the inner voice react under strict control when the voice sets one", () => {
+    expect(renderBrief(BRIEF)).toContain("Add no action, thought or feeling");
+    const deep = renderBrief({ ...BRIEF, voice: { ...BRIEF.voice, interior: "Deep" } });
+    expect(deep).toContain("Inner voice: Deep.");
+    expect(deep).toContain("Add no action, speech or decision");
+    expect(deep).not.toContain("thought or feeling beyond");
   });
 
   it("asks for more words than the brief wants, and checks against what it wants", async () => {
@@ -116,6 +144,18 @@ describe("the writer", () => {
   });
 });
 
+describe("edits", () => {
+  it("applies only words that are there once, and tidies what a cut leaves", () => {
+    const r = applyEdits('He chews.\n\nHe chews. "No," he says, flat.', [
+      { problems: [1], find: "He chews.", replace: "" },
+      { problems: [2], find: ", flat", replace: "" },
+      { problems: [3], find: '\n\nHe chews. "No', replace: '\n\n$& "No' },
+    ]);
+    expect(r.scene).toBe('He chews.\n\n$& "No," he says.');
+    expect([...r.applied]).toEqual([2, 3]);
+  });
+});
+
 describe("slips found by code", () => {
   const long = "word ".repeat(100);
   const b: SceneBrief = { ...BRIEF, voice: { description: '- Ana: Sample: "Was three. Then I met a goat."', sample: "He waits until you have sat down to say so.", avoid: [] } };
@@ -129,13 +169,27 @@ describe("slips found by code", () => {
     expect(sceneSlips(b, `She nods. "Ask Ana on Monday," she says. "No, Marro." Nobody moves; I wait. ${long}`)).toEqual([]);
     expect(sceneSlips({ ...b, invention: "open" }, `The boat from Oldbrook is late. ${long}`)).toEqual([]);
   });
+  it("finds comparisons, watched words and avoid-list phrases against the voice rules", () => {
+    const v = (voice: Partial<SceneBrief["voice"]>, text: string) => voiceSlips({ ...BRIEF, voice: { ...BRIEF.voice, ...voice } }, text);
+    const text = "She reads the note like a bill. He nods, as if to a dog, the way he always nods.";
+    const rules = ["Cut decorative metaphors."];
+    expect(v({ rules }, text)).toEqual([expect.stringMatching(/"like a bill", "as if to a dog", "the way he always nods"/)]);
+    expect(v({}, "She reads the note like a bill.")).toEqual([]);
+    expect(v({ rules }, `I would like a drink. "He looks like a goat," Ana says.`)).toEqual([]);
+    expect(v({ avoid: ["the weight of", "Lists of three"] }, "He feels the weight of it.")[0]).toContain("avoid list");
+    expect(v({ watch: [{ phrase: "ears", rule: "No red ears." }] }, "Her ears burn. Years pass.")).toEqual(['"ears" goes against this rule: No red ears.']);
+    expect(v({ watch: [{ phrase: "key", rule: "No keys." }] }, "The key is hers.")).toEqual([]); // the brief gives it
+  });
+  it("finds sentences that keep opening the same way", () => {
+    expect(voiceSlips(BRIEF, "He sits. He waits. He looks up. He nods. He stands. He goes. He stops. Rain falls.")[0]).toContain('open with "he"');
+  });
   it("finds a scene cut short", () => {
     expect(tooShort(b, "word ".repeat(74))[0]).toContain("74 words");
     expect(tooShort(b, "word ".repeat(76))).toEqual([]);
   });
 });
 
-const written: WrittenScene = { scene: "Ana shakes her head.", problems: [], settled: ["key on belt"], used: [], planned: true, corrected: false, cost: 0.02 };
+const written: WrittenScene = { scene: "Ana shakes her head.", problems: [], settled: ["key on belt"], used: [], voiceChecked: true, planned: true, corrected: false, cost: 0.02 };
 
 async function connect(writer?: SceneWriter) {
   const storage = SqliteStorage.open(":memory:");
@@ -193,6 +247,20 @@ describe("write_scene", () => {
     const text = renderBrief(seen[0]!);
     for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "never reuse it", "Ana: Says aye."]) expect(text).toContain(t);
     expect(text).not.toContain("north gate");
+  });
+
+  it("takes voice cards from the people in the brief, not from the scene that is open", async () => {
+    const seen: SceneBrief[] = [];
+    const { call } = await connect(async (b) => (seen.push(b), written));
+    const c = await campaign(call);
+    await call("record_ruling", { campaign_id: c, text: "No bread talk.", rule: "Bread comes up rarely.", kind: "voice", watch: ["bread"] });
+    await call("get_context", { campaign_id: c, present: ["Marro"] });
+    await call("write_scene", { ...FIELDS, campaign_id: c });
+    expect(renderBrief(seen[0]!)).toContain("Ana: Says aye.");
+    await call("get_context", { campaign_id: c, present: ["Marro", "Ana"] });
+    await call("write_scene", { ...FIELDS, campaign_id: c, present: ["Marro"] });
+    expect(renderBrief(seen[1]!)).not.toContain("Ana: Says aye.");
+    expect(seen[1]!.voice).toMatchObject({ interior: "deep", rules: ["Bread comes up rarely."], watch: [{ phrase: "bread", rule: "Bread comes up rarely." }] });
   });
 
   it("refuses a brief that repeats a secret the player's character doesn't know, before anything is sent", async () => {
