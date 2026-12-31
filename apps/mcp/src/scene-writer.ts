@@ -4,7 +4,7 @@
  *
  * The prompts were tested in Parker's AI-Model repo (`tools/play_story.py`, `training/prompts/plan-scene.md`).
  */
-import { containsPhrase, sharedPhrases } from "@continuity/core";
+import { containsPhrase, findPatterns, impliedPatterns, isAvoidPhrase, PATTERN_LABELS, sharedPhrases, type ProsePattern } from "@continuity/core";
 import { z } from "zod";
 
 export const WRITER_MODEL = "z-ai/glm-5.2";
@@ -14,12 +14,17 @@ const API = "https://openrouter.ai/api/v1/chat/completions";
 const TOTAL_MS = 210_000;
 /** A correction needs a new scene and a second check. With less time left than this, the first scene is returned. */
 const CORRECTION_MS = 80_000;
+/** Fixing slips with small edits takes about ten seconds. */
+const EDIT_MS = 25_000;
 /** The scene itself is always given at least this long: planning stops early enough to leave it. */
 const WRITE_MS = 110_000;
 /** GLM comes back well under the length it is asked for, so it is asked for more. */
 const ASK_FOR = 1.25;
-/** Under this share of the length asked for, a scene is too short. */
-const TOO_SHORT = 0.75;
+/** With one number to go by instead of a range, a scene may be this share shorter or longer. */
+const LEEWAY = 0.25;
+const DEFAULT_WORDS = 300;
+/** A finished scene under this share of the number aimed for gets a few words more, even inside its range. */
+const NEAR = 0.8;
 /** This many words in a row from the voice sample or a voice card count as copied. */
 const COPIED_WORDS = 5;
 
@@ -29,8 +34,11 @@ export const SceneVoice = z.object({
   description: text.describe("how the narration reads: rhythm, distance, vocabulary, humor"),
   sample: text.optional().describe("a passage whose manner to match, never to copy"),
   avoid: z.array(text).default([]).describe("phrases and habits to keep out"),
+  rules: z.array(text).default([]).describe("rules for the prose, most often broken first; the scene is checked against each"),
+  interior: text.optional().describe("how much of the viewpoint character's inner voice shows, e.g. light or deep; lets it react even when player.control is strict"),
 });
-export type SceneVoice = z.infer<typeof SceneVoice>;
+/** `watch` and `patterns` come from the campaign's rulings: words to look for, each with its rule, and countable habits. */
+export type SceneVoice = Omit<z.infer<typeof SceneVoice>, "rules"> & { rules?: string[]; watch?: { phrase: string; rule: string }[]; patterns?: ProsePattern[] };
 
 /** Every field the writer may see. A secret the viewpoint character doesn't know belongs in none of them. */
 export const sceneInput = {
@@ -63,16 +71,58 @@ export const sceneInput = {
   already_happened: z.array(text).default([]).describe("earlier events that stay true even if previous_text doesn't show them"),
   settled: z.array(text).default([]).describe("the settled details earlier write_scene calls returned"),
   used: z.array(text).default([]).describe("the already used list earlier write_scene calls returned, so it isn't repeated"),
-  target_words: z.number().int().min(30).max(1500).default(300),
+  target_words: z.number().int().min(30).max(1500).optional().describe("leave out to follow the campaign's turn_length setting (300 without one). Give a number only when this scene should run shorter or longer than that, such as a set piece or a length the user asked for"),
 };
 const SceneInput = z.object(sceneInput);
-export type SceneBrief = z.infer<typeof SceneInput> & { voice: SceneVoice };
+export type SceneBrief = z.infer<typeof SceneInput> & { voice: SceneVoice; target_words: number; words?: WordRange };
+
+export interface WordRange {
+  min: number;
+  max: number;
+}
+
+/** What a campaign's free-text `turn_length` asks for: "long (300 to 600 words, aim near 600)", "about 300 words", "long". Null when it says nothing usable. */
+export function turnLength(setting: string | undefined): (WordRange & { target: number }) | null {
+  if (!setting) return null;
+  const s = setting.toLowerCase().replace(/(\d),(?=\d{3})/g, "$1");
+  const clamp = (n: number) => Math.min(1500, Math.max(30, n));
+  const aim = /\b(?:aim|near|close to|around|about|ideally)\D{0,15}(\d{2,4})(?!\d|\s*(?:-|–|—|to)\s*\d)/.exec(s);
+  const range = /(\d{2,4})\s*(?:-|–|—|to|and)\s*(\d{2,4})/.exec(s);
+  if (range) {
+    const [a, b] = [clamp(Number(range[1])), clamp(Number(range[2]))];
+    const [min, max] = [Math.min(a, b), Math.max(a, b)];
+    const near = aim ? Number(aim[1]) : NaN;
+    return { min, max, target: near >= min && near <= max ? near : Math.round((min + max) / 2) };
+  }
+  const one = aim?.[1] ?? /(\d{2,4})\s*words?/.exec(s)?.[1];
+  if (one) return { target: clamp(Number(one)), ...around(clamp(Number(one))) };
+  // The two choices of the intake questions (prompts/20-intake.md).
+  if (/\blong\b/.test(s)) return { min: 300, max: 600, target: 450 };
+  if (/\bstandard\b/.test(s)) return { min: 150, max: 300, target: 225 };
+  return null;
+}
+
+const around = (n: number): WordRange => ({ min: Math.round(n * (1 - LEEWAY)), max: Math.round(n * (1 + LEEWAY)) });
+
+/** The length a scene is held to: the one the call asks for, else the campaign's. */
+export function sceneLength(asked: number | undefined, setting: string | undefined): { target_words: number; words: WordRange } {
+  const own = turnLength(setting);
+  if (asked === undefined && !own) return { target_words: DEFAULT_WORDS, words: around(DEFAULT_WORDS) };
+  if (own && (asked === undefined || (asked >= own.min && asked <= own.max))) return { target_words: asked ?? own.target, words: { min: own.min, max: own.max } };
+  return { target_words: asked!, words: around(asked!) };
+}
+const rangeOf = (b: SceneBrief): WordRange => b.words ?? around(b.target_words);
 
 const CONTROL = {
   strict: "Add no action, thought or feeling beyond the player's input. What the character sees, hears and physically senses is fine. They speak only lines the input asks for: no replies or follow-ups.",
   light: "You may add small connecting movements and bodily reactions. Add no opinions or decisions. They speak only lines the input asks for: no replies or follow-ups.",
   open: "You may add thoughts, feelings and speech that carry out the player's input. Make no new decision for them.",
 };
+/** With an inner voice set, `strict` still holds back actions, speech and decisions, but not a reaction. */
+const STRICT_INTERIOR = "Add no action, speech or decision beyond the player's input. They speak only lines the input asks for: no replies or follow-ups.";
+const interior = (level: string) =>
+  `Inner voice: ${level}. Within that, the character's unspoken reactions and opinions belong in the scene, in their own words, above all when they learn something big. They never decide, plan or settle what to do next.`;
+
 const INVENTION = {
   none: "Make up nothing. Use only what this brief gives you.",
   incidental: "You may make up passing detail that nobody would need to remember, such as weather, sounds and ordinary objects. Make up no names, history, clues, injuries, or facts about people and places.",
@@ -95,6 +145,9 @@ The story is written one turn at a time. After the brief you may get notes on th
 Say every fact, number and name in the beats outright, since later turns depend on them.
 If a beat or the brief doesn't say whose something is, why something happened or what something means, don't decide it.
 Don't fill space with background noise, light or weather. Most turns need none. Prefer what people say and do.
+Show a gesture, a prop in use, a pain or a look once, then leave it. Show a thing and move on: don't add what it means or what someone didn't say.
+Write what happened, not what it was like. Use a comparison only if the voice rules allow it and the reader would be lost without it.
+Vary how sentences open. If the brief has voice rules, they come before the voice sample and before length: a shorter scene is better than one that breaks them.
 Don't ask or answer anything that would be the player's next move.`;
 
 const PLAN = `You plan scenes for interactive fiction. The user gives you a brief. Another writer will write the scene from your plan alone, and will make nothing up. Decide everything the scene needs.
@@ -108,10 +161,10 @@ Reply with one JSON object and nothing else:
 
 Rules:
 
-1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, what hands are busy with, what is on the table, a thought, a comparison, a joke. Give the content of each line of speech. Keep each note under 40 words. Plan only as much as fits the length.
-2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling.
+1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Keep each note under 40 words. Plan only as much as fits the length.
+2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look and pain to one note only. Plan no comparisons. Follow the voice rules.
 3. Obey the brief's Invention section, its player limit and its avoid list. Invent no names, history, injuries or lasting facts unless it allows them. Leave unexplained what it says to leave unexplained. Put nothing marked PRIVATE in a note.
-4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null.
+4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null. If there is an Inner voice line and the character learns something big, one note gives their unspoken reaction to it.
 5. The last beat is the End on moment. Nothing comes after it.
 6. Notes on earlier turns may follow the brief. "Already happened" and "Settled details" are true: never contradict or retell them. Plan nothing from "Already used", or close to it. Say every fact, number and name in the brief's beats outright.`;
 
@@ -136,6 +189,39 @@ Then keep the notes up to date from this scene alone:
 
 Reply with JSON only: {"problems": ["..."], "settled": ["..."], "used": ["..."]}`;
 
+const VOICE_CHECK = `You are the line editor of a story written one turn at a time. You get the brief for a turn, with its voice rules and avoid list, and the new scene. Another editor checks the facts. You check only how it is written.
+
+List each place where the scene:
+- breaks one of the voice rules, or uses something on the avoid list
+- shows the same gesture or habit more than once (chewing, chewing again), or describes the same pain or feeling more than once
+- follows something shown with a line that explains it, sums it up, or says what wasn't said
+- adds a comparison (like, as if, the way) that only decorates
+- has the viewpoint character learn something big with no reaction from them, if the brief has an Inner voice line
+
+Quote the words, name what they break in a few words, and give the fix: usually a cut, sometimes a plainer line. Judge the scene as written: list only clear breaks, not chances to polish, and nothing the beats ask for. A rule may allow exceptions; respect them. At most 8, worst first.
+
+Reply with JSON only: {"problems": ["..."]}`;
+
+const EDIT = `You fix slips in a scene of interactive fiction with the smallest edits that work. You get the brief, the scene and a numbered list of problems.
+
+Reply with JSON only: {"edits": [{"problems": [1], "find": "...", "replace": "..."}]}
+
+- find: words copied exactly from the scene, long enough to appear only once. replace: what goes there instead, or "" to cut it.
+- Prefer a cut. Take the whole sentence or clause, leave no stray fragment, and reread the sentence as it will stand: it must read naturally and not repeat a word it already has.
+- New words are plain, in the scene's person, tense and voice, and follow the voice rules. No comparisons.
+- Never cut or change a beat of the brief, a line of speech a beat asks for, a name or a number, unless that is the problem.
+- For a missing reaction, find the sentence it should follow and replace it with that sentence and one or two short lines of unspoken reaction.
+- One edit may fix several problems, and a problem may need several edits. Edits must not overlap. If cuts would take the scene under the fewest words it may have, put plain words of about the same length in their place: speech, or something new the viewpoint character notices. Leave out a problem that is wrong or that no small edit can fix.`;
+
+const LONGER = `You make a scene of interactive fiction a little longer with a few edits. You get the brief, the scene and how many words to add.
+
+Reply with JSON only: {"edits": [{"problems": [1], "find": "...", "replace": "..."}]}
+
+- find: a whole sentence copied exactly from the scene, long enough to appear only once. replace: that same sentence with the new sentences after it.
+- Spread the new words over three or more places. Deepen beats that are already there: more of what someone says, what the viewpoint character notices for the first time, and their unspoken reaction where the brief allows it.
+- Add no new event, name, number, history or decision, and nothing for the player's character to say or do. Add nothing after the last line.
+- Follow every voice rule and the avoid list. No comparisons, no gesture, prop or detail the scene already shows, and no line that explains what was just shown.`;
+
 const correct = (problems: string[]) => `An editor found these problems in your scene:
 
 ${bullets(problems)}
@@ -145,12 +231,13 @@ Write the scene again with those problems fixed. Keep everything else as it is. 
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
 
 /** The brief as the writer reads it. Only named fields go in. */
-export function renderBrief(b: SceneBrief): string {
+/** `perBeat`: for the writer, whose scenes come out nearer the length asked for when each beat has its share. */
+export function renderBrief(b: SceneBrief, perBeat = false): string {
   const parts: string[] = [];
   const add = (title: string, body: string) => parts.push(`## ${title}\n${body}`);
   add("Task", "Write this scene.");
   add("Point of view", `${b.person[0]!.toUpperCase()}${b.person.slice(1)} person, ${b.tense} tense, inside ${b.viewpoint}.`);
-  if (b.player) add("Player", `Character: ${b.player.character}\nInput: ${b.player.input}\nLimit: ${CONTROL[b.player.control]}`);
+  if (b.player) add("Player", `Character: ${b.player.character}\nInput: ${b.player.input}\nLimit: ${b.voice.interior && b.player.control === "strict" ? STRICT_INTERIOR : CONTROL[b.player.control]}${b.voice.interior && b.player.character === b.viewpoint ? `\n${interior(b.voice.interior)}` : ""}`);
   add("Voice", b.voice.description);
   if (b.voice.avoid.length) add("Avoid", bullets(b.voice.avoid));
   if (b.voice.sample) add("Voice sample (match the manner, don't copy)", b.voice.sample);
@@ -164,10 +251,11 @@ export function renderBrief(b: SceneBrief): string {
   );
   if (b.previous_text) add("Previous text", b.previous_text);
   if (b.end_on) add("End on", b.end_on);
-  add("Length", `About ${b.target_words} words.`);
+  add("Length", `About ${b.target_words} words${b.words ? `, between ${b.words.min} and ${b.words.max}` : ""}.${perBeat ? ` Give each of the ${b.beats.length} numbered beats about ${Math.round(b.target_words / b.beats.length)} words, in one or two paragraphs.` : ""}`);
   if (b.already_happened.length) add("Already happened", bullets(b.already_happened));
   if (b.settled.length) add("Settled details", bullets(b.settled));
   if (b.used.length) add("Already used", bullets(b.used));
+  if (b.voice.rules?.length) add("Voice rules (every one is checked; the first ones get broken most)", b.voice.rules.map((r, i) => `${i + 1}. ${r}`).join("\n"));
   return `${parts.join("\n\n")}\n`;
 }
 
@@ -181,6 +269,35 @@ export function briefProblems(b: SceneBrief): string[] {
 }
 
 const NOT_NAMES = new Set("I God Lord Lady Sir Madam Ma'am Miss Mister Mr Mrs Ms Dr Mom Mum Mama Mother Dad Da Papa Father Gran Grandma Grandpa Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December Christmas".split(" "));
+
+/** Patterns code can judge alone. How a scene ends is left to the voice editor: a short last line is often right. */
+const COUNTED: ProsePattern[] = ["not_x_but_y", "simile_rider", "list_of_three", "one_line_paragraphs", "same_openings"];
+const COMPARISON = /(?<!\b(?:would|wouldn't|don't|didn't|doesn't|you|i|we|they|feel|feels|felt)\s)\blike (?:a|an|the|he|she|it|they|i|you|we|his|her|its|my|your|their|someone|somebody|something)(?:'\w+)?\b[^.!?,;"\n]*|\bas (?:if|though)\b[^.!?,;"\n]*|\bthe way (?:a|an|he|she|they|you|someone|people|men|women)(?:'\w+)?\b[^.!?,;"\n]*/gi;
+const unspoken = (t: string) => t.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/"[^"\n]*"/g, '""');
+
+/** What the campaign's voice rules and avoid list forbid and code can count, with the words to change. */
+export function voiceSlips(b: SceneBrief, scene: string): string[] {
+  const out: string[] = [];
+  const story = renderBrief({ ...b, voice: { description: "-", avoid: [] }, previous_text: undefined });
+  const has = (p: string) => new RegExp(`(?<![\\p{L}\\p{N}])${p.replace(/[’]/g, "'").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu");
+  const plain = scene.replace(/[’]/g, "'");
+  const found = (p: string) => has(p).test(plain) && !has(p).test(story);
+  for (const p of b.voice.avoid.filter(isAvoidPhrase)) if (found(p)) out.push(`"${p}" is on the avoid list. Cut it or say it plainly`);
+  for (const w of b.voice.watch ?? []) if (found(w.phrase)) out.push(`"${w.phrase}" goes against this rule: ${w.rule}`);
+  const rules = [...(b.voice.rules ?? []), ...b.voice.avoid.filter((a) => !isAvoidPhrase(a))];
+  const banned = new Set([...(b.voice.patterns ?? []), ...rules.flatMap(impliedPatterns)]);
+  const seen = findPatterns(scene);
+  for (const p of COUNTED) if (p !== "simile_rider" && banned.has(p) && seen[p]) out.push(`${PATTERN_LABELS[p]}: ${seen[p]}. The voice rules forbid them`);
+  const narration = unspoken(scene);
+  const like = [...narration.matchAll(COMPARISON)].map((m) => `"${m[0].trim()}"`);
+  if (like.length > (banned.has("simile_rider") ? 0 : 2)) out.push(`comparisons: ${like.join(", ")}. Cut each one${banned.has("simile_rider") ? " unless a voice rule plainly allows it" : " but the best"}`);
+  const opens = narration.split(/(?<=[.!?]["']?)\s+|\n+/).map((x) => /^[\p{L}']+/u.exec(x)?.[0].toLowerCase()).filter((x): x is string => !!x);
+  for (const w of new Set(opens)) {
+    const n = opens.filter((x) => x === w).length;
+    if (n >= 7 && n / opens.length > 0.3) out.push(`${n} of ${opens.length} sentences open with "${w}". Join some and open others another way`);
+  }
+  return out;
+}
 
 /** Slips that code finds more surely than the editor does: copied sample wording and made-up names. */
 export function sceneSlips(b: SceneBrief, scene: string): string[] {
@@ -201,15 +318,26 @@ export function sceneSlips(b: SceneBrief, scene: string): string[] {
 /** What to tell the writer about a scene cut short. The GM never hears of it: a short scene is fine to post, and padding it isn't. */
 export function tooShort(b: SceneBrief, scene: string): string[] {
   const n = wordCount(scene);
-  return n < b.target_words * TOO_SHORT ? [`the scene has ${n} words and should have about ${b.target_words}. Give the beats more speech and small action; add no new events`] : [];
+  return n < rangeOf(b).min ? [`the scene has ${n} words and should have about ${b.target_words}. Give the beats more speech, and thought where the brief allows it; add no new events and repeat no gesture`] : [];
+}
+
+/** A scene that runs past the length asked for is cut back by the small edits. */
+export function tooLong(b: SceneBrief, scene: string): string[] {
+  const n = wordCount(scene);
+  const { max } = rangeOf(b);
+  return n > max ? [`the scene has ${n} words and may have at most ${max}. Cut about ${n - max + 10} words of description, repeats and explanation`] : [];
 }
 
 export interface WrittenScene {
   scene: string;
+  /** How long it came out, and the length it was held to. */
+  words: WordRange & { count: number };
   /** What the editor still objects to in the scene returned; null when the check itself failed. */
   problems: string[] | null;
   settled: string[];
   used: string[];
+  /** False when the voice editor failed, so only code checked the voice rules. */
+  voiceChecked: boolean;
   planned: boolean;
   corrected: boolean;
   cost: number;
@@ -223,6 +351,30 @@ const Reply = z.object({
 });
 const Plan = z.object({ beats: z.array(text).min(1), input: z.string().nullish() });
 const Look = z.object({ problems: z.array(z.string()), settled: z.array(z.string()), used: z.array(z.string()) });
+
+const VoiceLook = z.object({ problems: z.array(z.string()) });
+const Edits = z.object({ edits: z.array(z.object({ problems: z.array(z.number()), find: z.string().min(1), replace: z.string() })) });
+
+/** Applies each edit whose words are in the scene exactly once. `applied` holds the numbers of the problems all of whose edits went in. */
+export function applyEdits(scene: string, edits: { problems: number[]; find: string; replace: string }[]): { scene: string; applied: Set<number> } {
+  let out = scene;
+  const applied = new Set<number>();
+  const missed = new Set<number>();
+  for (const e of edits) {
+    const once = out.split(e.find).length === 2;
+    if (once) out = out.replace(e.find, () => e.replace);
+    for (const n of e.problems) (once ? applied : missed).add(n);
+  }
+  for (const n of missed) applied.delete(n);
+  out = out
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim())
+    .filter(Boolean)
+    // An edit can take the full stop with it.
+    .map((p) => (/[\p{L}\d]$/u.test(p) ? `${p}.` : p))
+    .join("\n\n");
+  return { scene: out, applied };
+}
 
 type Message = { role: "system" | "user" | "assistant"; content: string };
 
@@ -248,14 +400,14 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     const left = () => TOTAL_MS - (now() - start);
     let cost = 0;
 
-    async function call(messages: Message[], effort: "low" | "medium", ms: number, asJson: boolean): Promise<{ text: string; cutOff: boolean }> {
+    async function call(messages: Message[], effort: "none" | "low" | "medium", ms: number, asJson: boolean): Promise<{ text: string; cutOff: boolean }> {
       const res = await send(API, {
         method: "POST",
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: WRITER_MODEL,
-          max_tokens: 8000,
-          reasoning: { effort },
+          max_tokens: 12_000,
+          reasoning: effort === "none" ? { enabled: false } : { effort },
           usage: { include: true },
           ...(asJson && { response_format: { type: "json_object" } }),
           messages,
@@ -283,7 +435,7 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     }
 
     const shown = renderBrief(brief);
-    const asked: SceneBrief = { ...brief, target_words: Math.round((brief.target_words * ASK_FOR) / 10) * 10 };
+    const asked: SceneBrief = { ...brief, words: undefined, target_words: Math.round((brief.target_words * ASK_FOR) / 10) * 10 };
     let planned: SceneBrief | null = null;
     try {
       planned = await twice(WRITE_MS, async (ms) => {
@@ -295,10 +447,11 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       if (e instanceof WriterError) throw e; // otherwise a scene without a plan is better than no scene
     }
 
-    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: renderBrief(planned ?? asked) }];
+    const messages: Message[] = [{ role: "system", content: WRITE }, { role: "user", content: renderBrief(planned ?? asked, true) }];
+    // No thinking here: GLM drafts the whole scene again and again in it until the reply runs out, and the plan and the checks already do that work.
     const write = (from: Message[], keep: number) =>
       twice(keep, async (ms) => {
-        const r = await call(from, "medium", ms, false);
+        const r = await call(from, "none", ms, false);
         const scene = clean(r.text);
         if (!scene || r.cutOff) throw new Error("the scene came back empty or cut off");
         return scene;
@@ -307,31 +460,70 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     const look = (scene: string) =>
       twice(0, async (ms) => Look.parse(json((await call([{ role: "system", content: CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "medium", ms, true)).text))).catch(() => null);
 
+    const lookVoice = (scene: string) =>
+      twice(0, async (ms) => VoiceLook.parse(json((await call([{ role: "system", content: VOICE_CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "low", ms, true)).text))).catch(() => null);
+    /** Both editors at once, so the second one adds no wait. */
+    const review = async (scene: string) => {
+      const [facts, voice] = await Promise.all([look(scene), lookVoice(scene)]);
+      return { facts, voice, problems: [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...(facts?.problems ?? []), ...(voice?.problems ?? [])] };
+    };
+
+    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene)];
     let scene = await write(messages, 30_000);
-    let notes = await look(scene);
-    let problems = [...sceneSlips(brief, scene), ...(notes?.problems ?? [])];
+    let { facts: notes, voice, problems } = await review(scene);
     let corrected = false;
     const short = tooShort(brief, scene);
-    if ((problems.length || short.length) && left() > CORRECTION_MS) {
+    if (short.length && left() > CORRECTION_MS) {
       try {
         const again = await write([...messages, { role: "assistant", content: scene }, { role: "user", content: correct([...problems, ...short]) }], 30_000);
         // A correction that lost a third of the scene isn't a correction.
         if (wordCount(again) > wordCount(scene) * 0.66) {
-          const after = await look(again);
-          const still = [...sceneSlips(brief, again), ...(after?.problems ?? [])];
+          const after = await review(again);
           // Nor is one that broke more than it fixed.
-          if (still.length <= problems.length) {
+          if (after.problems.length <= problems.length) {
             scene = again;
             corrected = true;
-            notes = after;
-            problems = still;
+            ({ facts: notes, voice, problems } = after);
           }
         }
       } catch {
         // The first scene still stands, with its problems listed.
       }
     }
-    return { scene, problems: notes || problems.length ? problems : null, settled: notes?.settled ?? [], used: notes?.used ?? [], planned: !!planned, corrected, cost };
+    // Small edits, not a rewrite: a rewrite fixes one slip and makes another.
+    if (problems.length && left() > EDIT_MS) {
+      try {
+        const numbered = problems.map((p, i) => `${i + 1}. ${p}`).join("\n");
+        const { text } = await call([{ role: "system", content: EDIT }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nThe scene has ${wordCount(scene)} words and must keep at least ${rangeOf(brief).min}.\n\n# Problems\n\n${numbered}` }], "low", left(), true);
+        const done = applyEdits(scene, Edits.parse(json(text)).edits);
+        if (done.applied.size && wordCount(done.scene) > wordCount(scene) * 0.66) {
+          const byCode = new Set(slips(scene));
+          scene = done.scene;
+          corrected = true;
+          problems = [...slips(scene), ...problems.filter((p, i) => !byCode.has(p) && !done.applied.has(i + 1))];
+        }
+      } catch {
+        // The scene still stands, with its problems listed.
+      }
+    }
+    // Cuts can leave it under the campaign's length, or far from the number it aims for. This adds to beats that are there, and is dropped if code finds a new slip in it.
+    const least = Math.max(rangeOf(brief).min, Math.round(brief.target_words * NEAR));
+    if (wordCount(scene) < least && left() > EDIT_MS) {
+      try {
+        const add = Math.max(30, Math.round((least - wordCount(scene)) * ASK_FOR) + 20);
+        const { text } = await call([{ role: "system", content: LONGER }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nAdd about ${add} words.` }], "low", left(), true);
+        const longer = applyEdits(scene, Edits.parse(json(text)).edits).scene;
+        if (wordCount(longer) > wordCount(scene) && wordCount(longer) <= rangeOf(brief).max && slips(longer).length <= slips(scene).length) {
+          const before = new Set(slips(scene));
+          scene = longer;
+          corrected = true;
+          problems = [...slips(scene), ...problems.filter((p) => !before.has(p))];
+        }
+      } catch {
+        // A short scene is still fine to post.
+      }
+    }
+    return { scene, words: { count: wordCount(scene), ...rangeOf(brief) }, problems: notes || problems.length ? problems : null, settled: notes?.settled ?? [], used: notes?.used ?? [], voiceChecked: !!voice, planned: !!planned, corrected, cost };
   };
 }
 
@@ -342,12 +534,13 @@ export function renderWritten(w: WrittenScene): string {
     w.problems === null
       ? "The scene could not be checked. Read it against your brief before posting."
       : w.problems.length
-        ? `The editor still sees these problems. Fix each with the smallest change that works, or call write_scene again:\n${bullets(w.problems)}`
-        : "The editor found no problems.";
+        ? `The editors still see these problems. Fix each with the smallest change that works, or call write_scene again:\n${bullets(w.problems)}`
+        : "The editors found no problems.";
   return [
     `# Scene\n\n${w.scene}`,
-    `---\n\n# For the GM (don't show)\n\nBefore posting, read the scene once against the pages of everyone in it and your brief: bodies and injuries, numbers, names, who holds what, what each person knows. Fix a wrong fact with the smallest change that works. Otherwise post it word for word as your reply: don't polish, shorten or add to it.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
-    `## Check\n${check}`,
+    `---\n\n# For the GM (don't show)\n\nBefore posting, read the scene once against the pages of everyone in it and your brief: bodies and injuries, numbers, names, who holds what, what each person knows. Fix a wrong fact with the smallest change that works. Fix what the check below lists too. Otherwise post it word for word as your reply: don't polish, shorten or add to it.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
+    `## Check\n${check}${w.voiceChecked ? "" : "\nThe voice rules were only partly checked. Read the scene against them yourself."}`,
+    `## Length\n${w.words.count} words; asked for ${w.words.min} to ${w.words.max}.${w.words.count < w.words.min ? " It came out short. Post it as it is: don't pad it." : ""}`,
     `## Settled details (log what lasts; pass these in \`settled\` next time)\n${list(w.settled)}`,
     `## Already used (pass these in \`used\` next time)\n${list(w.used)}`,
   ].join("\n\n");

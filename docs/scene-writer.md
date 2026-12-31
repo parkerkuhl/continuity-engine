@@ -1,7 +1,7 @@
 # Scenes written by GLM (`write_scene`)
 
 An optional tool. The GM (Claude) decides what happens and passes a brief; GLM 5.2, through OpenRouter, plans the scene,
-writes it, checks it against the brief and corrects it once. The tool saves nothing. It works with or without a campaign,
+writes it, checks it against the brief and the voice rules, and fixes what the checks find with small edits. The tool saves nothing. It works with or without a campaign,
 so any project that has this connector can use it.
 
 ## Turn it on (once)
@@ -24,7 +24,10 @@ For a game with no campaign in the wiki, the GM passes `voice` itself and leaves
 
 ## What it guards
 
-- Code checks each scene for wording copied from the voice sample or a voice card, names the brief doesn't give, and a scene well under the length asked for (`sceneSlips`, `tooShort`). These go to GLM for its one correction, along with what its own check finds. GLM is asked for a quarter more words than the brief wants, because it writes short.
+- Code checks each scene for wording copied from the voice sample or a voice card, names the brief doesn't give, and a scene well under the length asked for (`sceneSlips`, `tooShort`). A scene that came out short is written again once. Every other problem, from code or from GLM's own checks, goes to one last GLM call that returns small edits (find these words, put these in their place), and code applies them (`applyEdits`); a full rewrite tended to fix one slip and make another. What no edit reached is listed for the GM. GLM is asked for a quarter more words than the brief wants, because it writes short, with a share of the words for each beat. It writes with thinking off: left on, it drafted the whole scene over and over in its thinking until the reply ran out, and the scene came back empty.
+- Length follows the campaign's `turn_length` setting (`turnLength` reads a range, "aim near N" or one number out of the text), unless the call gives `target_words`; with neither, about 300 words. After the small edits, a scene that fell under the range, or under 80% of the number aimed for, gets one more small call that adds to beats already there; a scene over it is cut back by the edits. The reply gives the word count.
+- The campaign's voice rulings go to GLM as numbered rules, the ones that keep slipping first. After the scene, code counts what it can (comparisons, watched words, avoid-list phrases, patterns the rules name, sentence openings: `voiceSlips`), and a second GLM check, run at the same time as the first, reads for the rest: repeated gestures, explained moments, a missing reaction. A game with no campaign can pass `voice.rules` and `voice.interior`.
+- Voice cards come from the brief's `present`, not from the scene open in the wiki, which may be an earlier one.
 - GLM's check misses small errors of fact, so the GM reads every scene against the wiki before posting it.
 - A brief that repeats four or more words in a row of something the PC doesn't know about a page in the scene is refused before anything is sent (`RulesEngine.briefLeaks`). A reworded secret still gets through, so the GM prompt says to leave secrets out.
 - claude.ai drops a tool call after about 240 seconds. The writer stops starting new steps before that and returns the best scene it has. The `/mcp` route's limit is 240 seconds for the same reason.
