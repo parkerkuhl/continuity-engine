@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, applyEdits, sceneSlips, tooShort, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, applyEdits, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -144,6 +144,43 @@ describe("the writer", () => {
   });
 });
 
+describe("length", () => {
+  it("reads a campaign's turn length", () => {
+    const at = (s?: string) => { const t = turnLength(s); return t && [t.min, t.max, t.target]; };
+    expect(at("long (300 to 600 words, aim near 600)")).toEqual([300, 600, 600]);
+    expect(at("long (300–600 words; set pieces and chapter openings longer)")).toEqual([300, 600, 450]);
+    expect(at("about 300 to 600 words")).toEqual([300, 600, 450]);
+    expect(at("around 400 words")).toEqual([300, 500, 400]);
+    expect(at("1,000-1,200 words")).toEqual([1000, 1200, 1100]);
+    expect(at("standard")).toEqual([150, 300, 225]);
+    expect(at("long")).toEqual([300, 600, 450]);
+    expect(at("whatever fits")).toBeNull();
+    expect(at(undefined)).toBeNull();
+  });
+  it("follows the campaign unless the call asks for another length", () => {
+    expect(sceneLength(undefined, "300 to 600 words")).toEqual({ target_words: 450, words: { min: 300, max: 600 } });
+    expect(sceneLength(500, "300 to 600 words")).toEqual({ target_words: 500, words: { min: 300, max: 600 } });
+    expect(sceneLength(900, "300 to 600 words")).toEqual({ target_words: 900, words: { min: 675, max: 1125 } });
+    expect(sceneLength(undefined, undefined).target_words).toBe(300);
+  });
+  it("adds to a scene the edits cut under its range, and says how long it came out", async () => {
+    const f = fake([PLAN, `Bad words here. ${"word ".repeat(74).trim()}. Ana waits.`, look(["bad"]), edits([1, "Bad words here. ", ""]), edits([1, "Ana waits.", `Ana waits. ${"more ".repeat(12).trim()}.`])]);
+    const w = await f.write({ ...BRIEF, words: { min: 78, max: 120 } });
+    expect(user(f.sent[3]!)).toContain("The scene has 79 words and must keep at least 78.");
+    expect(user(f.sent[4]!)).toContain("Add about 30 words.");
+    expect(w).toMatchObject({ words: { count: 88, min: 78, max: 120 }, problems: [], corrected: true });
+  });
+  it("keeps the shorter scene when the added words bring a new slip", async () => {
+    const f = fake([PLAN, `Bad words here. ${"word ".repeat(74).trim()}. Ana waits.`, look(["bad"]), edits([1, "Bad words here. ", ""]), edits([1, "Ana waits.", "Ana waits in old Oldbrook now and more and more."])]);
+    expect((await f.write({ ...BRIEF, words: { min: 78, max: 120 } })).words.count).toBe(76);
+  });
+  it("has a scene over the range cut back", async () => {
+    expect(tooLong({ ...BRIEF, words: { min: 50, max: 100 } }, "word ".repeat(101))).toHaveLength(1);
+    const f = fake([PLAN, `${"word ".repeat(99)}Extra words sit here.`, look(), edits([1, "Extra words sit here.", ""])]);
+    expect(await f.write({ ...BRIEF, words: { min: 50, max: 100 } })).toMatchObject({ words: { count: 99 }, problems: [] });
+  });
+});
+
 describe("edits", () => {
   it("applies only words that are there once, and tidies what a cut leaves", () => {
     const r = applyEdits('He chews.\n\nHe chews. "No," he says, flat.', [
@@ -189,7 +226,7 @@ describe("slips found by code", () => {
   });
 });
 
-const written: WrittenScene = { scene: "Ana shakes her head.", problems: [], settled: ["key on belt"], used: [], voiceChecked: true, planned: true, corrected: false, cost: 0.02 };
+const written: WrittenScene = { scene: "Ana shakes her head.", words: { count: 4, min: 3, max: 5 }, problems: [], settled: ["key on belt"], used: [], voiceChecked: true, planned: true, corrected: false, cost: 0.02 };
 
 async function connect(writer?: SceneWriter) {
   const storage = SqliteStorage.open(":memory:");
@@ -247,6 +284,19 @@ describe("write_scene", () => {
     const text = renderBrief(seen[0]!);
     for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "never reuse it", "Ana: Says aye."]) expect(text).toContain(t);
     expect(text).not.toContain("north gate");
+  });
+
+  it("follows the campaign's turn length unless the call gives one", async () => {
+    const seen: SceneBrief[] = [];
+    const { call } = await connect(async (b) => (seen.push(b), written));
+    const c = await campaign(call);
+    await call("update_campaign", { campaign_id: c, settings: { turn_length: "long (300 to 600 words, aim near 550)" } });
+    const { target_words: _t, ...rest } = FIELDS;
+    const r = await call("write_scene", { ...rest, campaign_id: c });
+    await call("write_scene", { ...rest, campaign_id: c, target_words: 900 });
+    expect(seen.map((b) => [b.target_words, b.words!.min, b.words!.max])).toEqual([[550, 300, 600], [900, 675, 1125]]);
+    expect(renderBrief(seen[0]!)).toContain("About 550 words, between 300 and 600.");
+    expect(r.text).toContain("4 words; asked for 3 to 5.");
   });
 
   it("takes voice cards from the people in the brief, not from the scene that is open", async () => {

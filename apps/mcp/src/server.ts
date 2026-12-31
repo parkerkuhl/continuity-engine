@@ -28,7 +28,7 @@ import {
 } from "@continuity/core";
 import { z } from "zod";
 import * as md from "./render";
-import { briefProblems, renderBrief, renderWritten, sceneInput, SceneVoice, type SceneBrief, type SceneWriter } from "./scene-writer";
+import { briefProblems, renderBrief, renderWritten, sceneInput, sceneLength, SceneVoice, type SceneBrief, type SceneWriter } from "./scene-writer";
 
 export const VERSION = "0.1.0";
 
@@ -869,13 +869,14 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
       {
         title: "Write scene",
         description:
-          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself. Read the scene that comes back against the wiki, fix only wrong facts and what its check lists, and post the rest word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice rules, avoid list and the voice cards of everyone in present are added for you, and the scene is checked against them, and a brief that repeats a secret's wording is refused. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
+          "Has GLM plan, write and check a scene's prose from your brief; takes up to about three minutes and costs the user a few cents. You stay the game master: decide what happens, then pass it here instead of writing the narration yourself. Read the scene that comes back against the wiki, fix only wrong facts and what its check lists, and post the rest word for word. The writer sees every field and nothing else, so leave out any secret the viewpoint character doesn't know. With campaign_id (after get_context) the campaign's voice, voice rules, avoid list and the voice cards of everyone in present are added for you, and the scene is checked against them, and a brief that repeats a secret's wording is refused. The scene follows the campaign's turn_length unless you give target_words. Without a campaign, pass voice. Saves nothing: call log_scene as usual when the scene ends.",
         inputSchema: { campaign_id: campaignId.optional(), voice: SceneVoice.optional().describe("needed without campaign_id; with it, replaces the campaign's own voice"), ...sceneInput },
       },
-      ({ campaign_id, voice: given, ...scene }) =>
+      ({ campaign_id, voice: given, target_words, ...scene }) =>
         guard(async () => {
           let voice: SceneBrief["voice"] | undefined = given;
           let sessionId: string | null = null;
+          let turn: string | undefined;
           if (campaign_id) {
             const s = await session(campaign_id);
             if (!s.ok) return refused(s.refusal);
@@ -884,8 +885,9 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
             if (!r.ok) return refused(r.refusal);
             const { voice: own, voiceCards, slipping } = r.value.beforeYouWrite;
             const profile = (await engine.storage.getVoiceAnchor(campaign_id))?.profileMd;
+            const c = await engine.sessionCampaign(sessionId);
+            if (c.ok) turn = c.value.settings.turn_length;
             if (!voice && own) {
-              const c = await engine.sessionCampaign(sessionId);
               const targets = c.ok ? ruleTargets(await engine.storage.listRulings(c.value.worldId, campaign_id), null) : [];
               voice = {
                 description: profile || "Match the voice sample.",
@@ -903,7 +905,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
             }
           }
           if (!voice) return refused({ rule: "invalid", message: campaign_id ? "This campaign has no voice sample yet. Pass voice, or store one with set_voice_anchor." : "Pass voice, or the campaign_id whose voice to use." });
-          const brief = { ...scene, voice };
+          const brief: SceneBrief = { ...scene, voice, ...sceneLength(target_words, turn) };
           const problems = briefProblems(brief);
           if (sessionId) {
             const leaks = await engine.briefLeaks({ sessionId, pages: [...scene.present, scene.place], text: renderBrief({ ...brief, voice: { description: "-", avoid: [] }, previous_text: undefined }) });
@@ -912,7 +914,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
           }
           if (problems.length) return refused({ rule: "invalid", message: `Nothing was sent to the writer. Fix the brief: ${problems.join("; ")}.` });
           const written = await writer(brief);
-          return reply(renderWritten(written), { problems: written.problems?.length ?? null, corrected: written.corrected, cost_usd: Number(written.cost.toFixed(4)) });
+          return reply(renderWritten(written), { problems: written.problems?.length ?? null, corrected: written.corrected, words: written.words.count, cost_usd: Number(written.cost.toFixed(4)) });
         })(),
     );
   }
