@@ -130,6 +130,8 @@ describe("prose patterns", () => {
     expect(p.tidy_ending).toBe(1);
     expect(findPatterns("It wasn't fear. It was hunger.").not_x_but_y).toBe(1);
     expect(findPatterns("He wanted bread, salt, and water.").list_of_three).toBe(1);
+    expect(findPatterns("the riders or the machines or his mother").list_of_three).toBe(1);
+    expect(findPatterns("He could go or stay.").list_of_three).toBeUndefined();
     expect(findPatterns("She ran.\n\nShe fell.\n\nShe rose.").same_openings).toBe(1);
     const question = TIDY.replace("The door shuts behind him.", '"You coming back tomorrow?"');
     expect(findPatterns(question)).toMatchObject({ question_ending: 1 });

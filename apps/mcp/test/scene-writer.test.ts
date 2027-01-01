@@ -12,7 +12,7 @@ const BRIEF: SceneBrief = {
   person: "second", tense: "present", viewpoint: "Marro", player: { character: "Marro", input: "I ask Ana for the key.", control: "strict" },
   place: "Gatehouse", time: "Dusk", present: ["Marro", "Ana"], beats: ["Ana refuses."], end_on: "Ana waits.",
   facts: [{ text: "Ana is a guard.", private: false }, { text: "Marro stole the seal.", private: true }],
-  invention: "incidental", unexplained: [], already_happened: [], settled: ["key on Ana's belt"], used: ["boots scrape"], target_words: 100,
+  invention: "incidental", unexplained: [], already_happened: [], settled: ["key on Ana's belt"], used: ["boots scrape"], fixes: [], target_words: 100,
   voice: { description: "Clipped.", avoid: [] },
 };
 const PLAN = JSON.stringify({ beats: ["Ana turns the key over."], input: null });
@@ -70,7 +70,7 @@ describe("the writer", () => {
     expect(user(f.sent[3]!)).toContain("1. wrong name\n2. too vague");
     expect(w).toMatchObject({ problems: ["too vague"], used: ["old"], corrected: true });
     expect(w.scene).toMatch(/^Ana waits\./);
-    expect(f.sent).toHaveLength(4);
+    expect(f.voiced).toHaveLength(2);
   });
 
   it("keeps the scene when the edits fail or cut most of it", async () => {
@@ -120,6 +120,27 @@ describe("the writer", () => {
     expect(user(f.sent[3]!)).toContain("chews twice");
     expect(user(f.voiced[0]!)).toContain("1. No gesture twice.");
     expect(await fake([PLAN, scene("One."), look()], 1, ["no", "no"]).write(BRIEF)).toMatchObject({ problems: [], voiceChecked: false });
+  });
+
+  it("has the line editor answer for every rule, and reads the scene again after the edits", async () => {
+    const first = JSON.stringify({ rules: [{ rule: 1, breaks: [{ quote: "She sits.", fix: "She drops like a sack." }] }, { rule: 2, breaks: [] }] });
+    const second = JSON.stringify({ rules: [{ rule: 1, breaks: [] }, { rule: 2, breaks: [{ quote: "She drops.", fix: "She drops, swearing." }] }] });
+    const f = fake([PLAN, scene("She sits."), look(), edits([1, "She sits.", "She drops."]), edits([1, "She drops.", "She drops, swearing."])], 1, [first, second]);
+    const w = await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["Plain.", "Her temper shows."], avoid: ["Neat closing stings"] } });
+    expect(user(f.voiced[0]!)).toContain("# Checklist\n\n1. Plain.\n2. Her temper shows.\n3. Neat closing stings");
+    expect(user(f.sent[3]!)).toContain('"She sits." should read "She drops like a sack.". Rule: Plain.');
+    expect(user(f.sent[4]!)).toContain("Rule: Her temper shows.");
+    expect(w.scene).toMatch(/^She drops, swearing\./);
+    // It never answered for number 3.
+    expect(w).toMatchObject({ problems: [], voiceChecked: false });
+  });
+
+  it("shows GLM the lines the user had corrected, without excusing them", async () => {
+    const b: SceneBrief = { ...BRIEF, fixes: [{ before: "I'd got ready to yank.", after: "I was braced to yank." }, { before: "He keeps going.", after: "" }], voice: { ...BRIEF.voice, rules: ["Red slang, never British idiom."] } };
+    expect(renderBrief(b)).toContain('"I\'d got ready to yank." became "I was braced to yank."');
+    expect(renderBrief(b)).toContain('"He keeps going." became nothing: it was cut');
+    expect(voiceSlips(b, "I'd got ready to yank. He looks round the yard.")).toEqual([expect.stringContaining('"I\'d got", "round the"')]);
+    expect(voiceSlips({ ...b, voice: BRIEF.voice }, "I'd got ready to yank.")).toEqual([]);
   });
 
   it("lets the inner voice react under strict control when the voice sets one", () => {
