@@ -31,6 +31,7 @@ For a game with no campaign in the wiki, the GM passes `voice` itself and leaves
 - A cutting editor (`HUNT`) reads beside the line editors, first time and second, for two faults only: lines that explain what the scene showed, and things said twice. Asked about these at the end of a longer list, the line editor missed most of them.
 - The facts editor lists what the scene states about the past, bodies, who has what, places, numbers and reasons, and where the brief gives each. What the brief doesn't give goes back to be cut, unless invention is open. It also looks for lines that make no sense where they stand.
 - A line that carries a beat or a fact is never cut for explaining or repeating (`fromBrief`). A plan with fewer beats than the brief is asked for again: GLM once stopped after three, and the scene skipped the middle of the story.
+- Speech told instead of spoken ("Ana says the gate is shut") goes back to be put in quotation marks (`reportedSpeech`), and the plan writes each line out after the speaker's name.
 - Code counts short fragments and sentences with no subject (`choppySlips`): three in a row, or more than 22% of a scene's sentences, unless the campaign's voice sample has more or its voice is described as clipped.
 - Narration that copies six words in a row from the beats in three places or more is sent back to be told in the character's voice (`copiedNotes`).
 - The same oath more than twice in a scene is a problem too: a rule that asks for swearing got it in every paragraph.

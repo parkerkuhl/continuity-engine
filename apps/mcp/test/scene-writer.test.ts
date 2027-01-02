@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, applyEdits, choppySlips, copiedNotes, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, reportedSpeech, applyEdits, choppySlips, copiedNotes, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -313,6 +313,15 @@ describe("slips found by code", () => {
     const g = fake([PLAN, PLAN, scene("One."), look()]);
     expect((await g.write({ ...BRIEF, beats })).planned).toBe(false);
     expect(user(g.sent[2]!)).toContain("3. Ana points at the gate.");
+  });
+
+  it("finds speech that is told instead of spoken", () => {
+    expect(reportedSpeech("Sera says the trials end tonight. The pit's been sold.\n\nAna asks whether I want the key back.")).toHaveLength(2);
+    expect(reportedSpeech('Sera says, "The trials end tonight."\n\n"Go," Ana says and turns to the far door.\n\nShe says nothing. She says it again, slow.')).toEqual([]);
+  });
+
+  it("leaves a sentence an edit doubled only once", () => {
+    expect(applyEdits("He went down. He was alive an hour ago. X.", [{ problems: [1], find: "X.", replace: "He was alive an hour ago." }]).scene).toBe("He went down. He was alive an hour ago.");
   });
 
   it("tidies punctuation an edit leaves behind", () => {

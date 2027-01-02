@@ -144,7 +144,7 @@ const WRITE = `You write scenes for interactive fiction. The user gives you a br
 - Cover every beat in order. The beats are notes, not prose: keep who, what, how many and what is said, and tell each one the way the viewpoint character would, in the voice. Never copy a note's wording.
 - Stop at the moment named under "End on".
 - If the brief leaves something unexplained, leave it unexplained. Never leave a placeholder or a note to the reader.
-- Put speech in double quotation marks.
+- Put speech in double quotation marks. What a beat has someone say, they say on the page in their own voice. Never report it ("Ana says I can't have the key").
 - Reply with the scene only: no title, headings, preamble or comments.
 
 The story is written one turn at a time. After the brief you may get notes on the story so far:
@@ -174,7 +174,7 @@ Reply with one JSON object and nothing else:
 
 Rules:
 
-1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Someone the brief has saying nothing stays quiet. Keep each note under 40 words, with no quotation marks in it. Plan only as much as fits the length.
+1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Write out each line of speech the way the person says it, after their name and a colon (Ana, aloud: You can't have the key.). Someone the brief has saying nothing stays quiet. Keep each note under 40 words, with no quotation marks in it. Plan only as much as fits the length.
 2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look, pain, fact and thought to one note only. Plan no comparisons. Follow the voice rules, and when one asks for something (a temper, a smell, slang), give it to two or three notes. A note with a thought holds a reaction (a curse, a want, a worry, a joke), never what something means or what it shows.
 3. Obey the brief's Invention section, its player limit and its avoid list. Invent no names, history, injuries or lasting facts unless it allows them, and nothing about what anyone said, did or felt before this scene. Leave unexplained what it says to leave unexplained. Put nothing marked PRIVATE in a note.
 4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null. If there is an Inner voice line and the character learns something big, one note gives their unspoken reaction to it.
@@ -388,6 +388,17 @@ export function choppySlips(b: SceneBrief, scene: string): string[] {
   return out;
 }
 
+/** Speech told instead of spoken: "Ana says the gate is shut." with no quotation marks near it. */
+const REPORTED = /(?:^|[.!?]\s+)((?:[\p{Lu}][\p{L}'-]+|He|She|They)(?: [\p{Lu}][\p{L}'-]+)? (?:says|said|asks|asked|tells|told|answers|answered)(?! (?:it|so|this|that|nothing|no more|again)\b[^.!?]{0,20}[.!?])(?:\s+[^\s".!?]+){4,}[.!?])/gu;
+export function reportedSpeech(scene: string): string[] {
+  return scene
+    .replace(/[“”]/g, '"')
+    .replace(/[’]/g, "'")
+    .split(/\n+/)
+    .filter((p) => !p.includes('"'))
+    .flatMap((p) => [...p.matchAll(REPORTED)].map((m) => `"${m[1]}" reports what someone says. Put the words in double quotation marks, as they would say them`));
+}
+
 /** Slips that code finds more surely than the editor does: copied sample wording and made-up names. */
 export function sceneSlips(b: SceneBrief, scene: string): string[] {
   const out: string[] = [];
@@ -492,7 +503,7 @@ export function applyEdits(scene: string, edits: { problems: number[]; find: str
   for (const n of missed) applied.delete(n);
   out = out
     .split(/\n\s*\n/)
-    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").replace(/,+(?=[.!?])/g, "").replace(/([!?])\.(?!\.)|(?<!\.)\.\.(?!\.)/g, (m, x) => x ?? ".").trim())
+    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").replace(/,+(?=[.!?])/g, "").replace(/([!?])\.(?!\.)|(?<!\.)\.\.(?!\.)/g, (m, x) => x ?? ".").replace(/(?<=^|[.!?] )([^.!?"]{8,}[.!?])(?: \1)+(?= |$)/g, "$1").trim())
     .filter(Boolean)
     // An edit can take the full stop with it.
     .map((p) => (/[\p{L}\d]$/u.test(p) ? `${p}.` : p))
@@ -617,7 +628,7 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       const seen = new Set(reads.flatMap((x) => x.seen));
       return { problems: [...[...broken.values()].reverse(), ...new Set(reads.flatMap((x) => x.loose))], all: !!cuts && reads.length > 0 && rules.every((_, i) => seen.has(i + 1)) };
     };
-    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...choppySlips(brief, scene), ...copiedNotes(brief, scene)];
+    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...reportedSpeech(scene), ...choppySlips(brief, scene), ...copiedNotes(brief, scene)];
     /** Both editors at once, so the second one adds no wait. */
     const review = async (scene: string, readers = 2) => {
       const [facts, voice] = await Promise.all([look(scene), lookVoice(scene, readers)]);
