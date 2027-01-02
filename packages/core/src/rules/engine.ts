@@ -1046,7 +1046,7 @@ export class RulesEngine {
    * place, or the last logged scene's when none is open. Records no reads and writes no content: it stamps the call on
    * that scene (`voiceRefreshes`, bookkeeping without a `versions` row) so GM health and log_scene can show it ran.
    */
-  async refreshVoice(input: { sessionId: string; count?: boolean; present?: string[]; place?: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite }>> {
+  async refreshVoice(input: { sessionId: string; count?: boolean; present?: string[]; place?: string }): Promise<Result<{ scene: Scene | null; beforeYouWrite: BeforeYouWrite; pcCard: VoiceCard | null }>> {
     const open = await this.openSession(input.sessionId);
     if (!open.ok) return open;
     const { campaign } = open.value;
@@ -1068,7 +1068,9 @@ export class RulesEngine {
     }
     const anchor = await this.storage.getVoiceAnchor(campaign.id);
     const rulings = await this.storage.listRulings(campaign.worldId, campaign.id);
-    return ok({ scene, beforeYouWrite: await this.closingBlock(campaign, entities, entities, pcId, rulings, anchor) });
+    // The block leaves the PC's own card out, because the GM never speaks for them. Another model telling the scene from inside the PC needs it.
+    const pcCard = voiceCards(entities.filter((c) => c.entity.id === pcId), null, findVoiceSection)[0] ?? null;
+    return ok({ scene, beforeYouWrite: await this.closingBlock(campaign, entities, entities, pcId, rulings, anchor), pcCard });
   }
 
   private async presentAgendas(campaign: Campaign, present: Entity[]): Promise<SceneContext["agendas"]> {

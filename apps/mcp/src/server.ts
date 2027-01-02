@@ -884,6 +884,7 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
             const r = await engine.refreshVoice({ sessionId, count: false, present: scene.present, place: scene.place });
             if (!r.ok) return refused(r.refusal);
             const { voice: own, voiceCards, slipping } = r.value.beforeYouWrite;
+            const { pcCard } = r.value;
             const profile = (await engine.storage.getVoiceAnchor(campaign_id))?.profileMd;
             const c = await engine.sessionCampaign(sessionId);
             if (c.ok) turn = c.value.settings.turn_length;
@@ -900,9 +901,12 @@ export function createServer(engine: RulesEngine, opts: ServerOptions = {}): Mcp
                 avoid: [...own.avoid, ...own.habits],
               };
             }
-            if (voice && voiceCards.length) {
-              voice = { ...voice, description: `${voice.description}\n\nHow each person speaks (a sample line shows the manner; never reuse it or its joke):\n${voiceCards.map((c) => `- ${c.entity.name}: ${c.body}`).join("\n")}` };
-            }
+            const cards = [
+              // Under the name the brief uses for them, which may be an alias.
+              ...(pcCard ? [{ name: scene.player?.character ?? pcCard.entity.name, card: pcCard.body }] : []),
+              ...voiceCards.map((c) => ({ name: c.entity.name, card: c.body })),
+            ];
+            if (voice && cards.length) voice = { ...voice, cards: [...(voice.cards ?? []), ...cards.filter((c) => !voice!.cards?.some((x) => x.name === c.name))] };
           }
           if (!voice) return refused({ rule: "invalid", message: campaign_id ? "This campaign has no voice sample yet. Pass voice, or store one with set_voice_anchor." : "Pass voice, or the campaign_id whose voice to use." });
           const brief: SceneBrief = { ...scene, voice, ...sceneLength(target_words, turn) };

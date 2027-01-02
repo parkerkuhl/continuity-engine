@@ -23,10 +23,12 @@ const edits = (...e: [number, string, string][]) => JSON.stringify({ edits: e.ma
 const scene = (first: string) => `${first} ${"word ".repeat(99).trim()}`;
 
 /** A stand-in for OpenRouter that answers in order; the voice editor, asked at the same time as the other one, answers from `voice`. A number is an HTTP status; each answer takes `seconds`. */
-function fake(answers: (string | number)[], seconds = 1, voice: (string | number)[] = [], hunt: (string | number)[] = []) {
+function fake(answers: (string | number)[], seconds = 1, voice: (string | number)[] = [], hunt: (string | number)[] = [], hear: (string | number)[] = [], narrate: (string | number)[] = []) {
   const sent: { messages: { role: string; content: string }[] }[] = [];
   const voiced: typeof sent = [];
   const hunted: typeof sent = [];
+  const heard: typeof sent = [];
+  const narrated: typeof sent = [];
   let clock = 0;
   const fetch = (async (_url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string);
@@ -37,6 +39,12 @@ function fake(answers: (string | number)[], seconds = 1, voice: (string | number
     } else if (body.messages[0].content.startsWith("You are the cutting editor")) {
       hunted.push(body);
       a = hunt[hunted.length - 1] ?? cuts([]);
+    } else if (body.messages[0].content.startsWith("You are the dialogue editor")) {
+      heard.push(body);
+      a = hear[heard.length - 1] ?? JSON.stringify({ people: [] });
+    } else if (body.messages[0].content.startsWith("You are the narration editor")) {
+      narrated.push(body);
+      a = narrate[narrated.length - 1] ?? JSON.stringify({});
     } else {
       sent.push(body);
       clock += seconds * 1000;
@@ -46,7 +54,7 @@ function fake(answers: (string | number)[], seconds = 1, voice: (string | number
     if (typeof a === "number") return new Response("{}", { status: a });
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: a } }], usage: { cost: 0.01 } }));
   }) as unknown as typeof globalThis.fetch;
-  return { sent, voiced, hunted, write: openRouterWriter("k", { fetch, now: () => clock }) };
+  return { sent, voiced, hunted, heard, narrated, write: openRouterWriter("k", { fetch, now: () => clock }) };
 }
 const user = (m: { messages: { content: string }[] }) => m.messages[1]!.content;
 
@@ -56,7 +64,7 @@ describe("the writer", () => {
     const w = await f.write(BRIEF);
     expect(w).toMatchObject({ problems: [], settled: ["key in her hand"], used: ["key turning"], planned: true, corrected: false });
     expect(w.scene).toMatch(/^One\./);
-    expect(w.cost).toBeCloseTo(0.06);
+    expect(w.cost).toBeCloseTo(0.07);
     expect(w.voiceChecked).toBe(true);
     expect(user(f.sent[1]!)).toContain("Ana turns the key over.");
     expect(user(f.sent[1]!)).not.toContain("Ana refuses.");
@@ -303,6 +311,33 @@ describe("slips found by code", () => {
     expect(user(f.sent[3]!)).not.toContain('left the yard." should go');
   });
 
+  it("rewords speech that doesn't sound like its speaker, even in the brief's own words, and narration anyone could have written", async () => {
+    const cards = [{ name: "Marro", card: "Cocky." }, { name: "Ana", card: "Bored contempt." }];
+    const said = JSON.stringify({ people: [{ name: "Ana", lines: [{ quote: "Who has the lamp?", fix: "Which genius lost the lamp?" }, { quote: "Not there.", fix: "x" }] }, { name: "Marro", lines: [{ quote: "Me.", fix: "You." }] }] });
+    const told = JSON.stringify({ stock: [], flat: [{ quote: "I am angry.", fix: "I could bite the table." }], ending: [] });
+    const f = fake([PLAN, scene('"Who has the lamp?" Ana says. "Me." I am angry.'), look(), edits([1, "Who has the lamp?", "Which genius lost the lamp?"], [2, "I am angry.", "I could bite the table."]), look()], 1, [], [], [said], [told]);
+    const w = await f.write({ ...BRIEF, beats: ["Ana asks who has the lamp."], voice: { ...BRIEF.voice, cards } });
+    expect(user(f.sent[1]!)).toContain("## How Marro thinks and talks (the narration is in this voice)\nCocky.");
+    expect(user(f.sent[1]!)).toContain("- Ana: Bored contempt.");
+    expect(user(f.sent[3]!)).toContain('"Who has the lamp?" should read "Which genius lost the lamp?". It doesn\'t sound like Ana');
+    expect(user(f.sent[3]!)).toContain("It doesn't sound like Marro");
+    for (const t of ["Not there.", '"Me." should']) expect(user(f.sent[3]!)).not.toContain(t);
+    expect(w.scene).toContain("I could bite the table.");
+    expect([f.heard.length, f.narrated.length]).toEqual([1, 1]);
+    expect(w).toMatchObject({ problems: [], voiceChecked: true });
+    expect(await fake([PLAN, scene("One."), look()], 1, [], [], ["no", "no"]).write({ ...BRIEF, voice: { ...BRIEF.voice, cards } })).toMatchObject({ voiceChecked: false });
+    const none = fake([PLAN, scene("One."), look()]);
+    await none.write(BRIEF);
+    expect(none.heard).toHaveLength(0);
+  });
+
+  it("finds stock lines, unless the brief has them", () => {
+    const stock = "She lets go of the breath she didn't know she held. Every muscle aches. Her face goes still. Her face is still wet.";
+    expect(voiceSlips(BRIEF, stock).filter((x) => x.includes("stock line"))).toHaveLength(3);
+    expect(voiceSlips({ ...BRIEF, beats: ["Every muscle aches."] }, stock).filter((x) => x.includes("stock line"))).toHaveLength(2);
+    expect(voiceSlips({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["No comparisons."], patterns: ["simile_rider"] } }, "A lamp, the kind of thing a man could drop.").join()).toContain("the kind of thing a man");
+  });
+
   it("asks for the plan again when it stops partway through the beats", async () => {
     const beats = ["Ana refuses.", "Marro asks why.", "Ana points at the gate."];
     const whole = JSON.stringify({ beats: ["Ana turns the key over.", "Marro asks.", "Ana points."], input: null });
@@ -382,7 +417,7 @@ const { voice: _v, ...FIELDS } = BRIEF;
 async function campaign(call: Awaited<ReturnType<typeof connect>>["call"]) {
   const w = (await call("create_world", { name: "W", depth: "compact", approval_mode: "autopilot" })).status.world_id;
   const page = (name: string, more = {}) => call("create_entity", { world_id: w, type: "character", name, source: "canon", summary: `${name}.`, ...more });
-  await page("Marro");
+  await page("Marro", { sections: [{ heading: "Voice", body: "Counts everything twice. Humor: dry." }] });
   await page("Ana", { sections: [{ heading: "Voice", body: "Says aye. Humor: none." }, { heading: "Motive", body: "She sold the north gate to the Vane.", visibility: "secret" }] });
   const c = (await call("create_campaign", { world_id: w, name: "C", approval_mode: "autopilot" })).status.campaign_id;
   await call("open_campaign", { campaign_id: c });
@@ -417,7 +452,7 @@ describe("write_scene", () => {
     const r = await call("write_scene", { ...FIELDS, campaign_id: c });
     expect(r.text).toContain("Ana shakes her head.");
     const text = renderBrief(seen[0]!);
-    for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "never reuse it", "Ana: Says aye."]) expect(text).toContain(t);
+    for (const t of ["Dry and close.", "Rain on the wall.", "a testament to", "never reuse it", "Ana: Says aye.", "How Marro thinks and talks (the narration is in this voice)\nCounts everything twice."]) expect(text).toContain(t);
     expect(text).not.toContain("north gate");
   });
 
