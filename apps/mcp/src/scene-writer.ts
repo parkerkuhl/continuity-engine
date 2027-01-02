@@ -174,7 +174,7 @@ Reply with one JSON object and nothing else:
 
 Rules:
 
-1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Someone the brief has saying nothing stays quiet. Keep each note under 40 words. Plan only as much as fits the length.
+1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Someone the brief has saying nothing stays quiet. Keep each note under 40 words, with no quotation marks in it. Plan only as much as fits the length.
 2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look, pain, fact and thought to one note only. Plan no comparisons. Follow the voice rules, and when one asks for something (a temper, a smell, slang), give it to two or three notes. A note with a thought holds a reaction (a curse, a want, a worry, a joke), never what something means or what it shows.
 3. Obey the brief's Invention section, its player limit and its avoid list. Invent no names, history, injuries or lasting facts unless it allows them, and nothing about what anyone said, did or felt before this scene. Leave unexplained what it says to leave unexplained. Put nothing marked PRIVATE in a note.
 4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null. If there is an Inner voice line and the character learns something big, one note gives their unspoken reaction to it.
@@ -197,7 +197,7 @@ List only problems that would confuse a player or break a later turn:
 
 Then, under "details", go through the scene line by line and list what it states as true about the past, a body or an injury, who has or owns something, where someone is, a number, or a reason. Leave out anything said word for word in a beat, and passing things nobody needs to remember (weather, a smell, how a door looks). At most 15. For each:
 - "quote": the words, copied exactly from the scene
-- "from": the beat, fact or note that gives it, in a few words, or null when nothing in the brief or the notes gives it. What the viewpoint character plainly feels, guesses or does in this moment is no detail.
+- "from": the beat, fact or note that gives it, in a few words, or null when nothing in the brief or the notes gives it. What anyone does, feels, guesses, looks or sounds like in this moment is no detail.
 Don't repeat under "problems" what you list here.
 
 Length is checked elsewhere: never list it.
@@ -228,7 +228,7 @@ const HUNT = `You are the cutting editor of a story written one turn at a time. 
 1. Does it explain? It follows something the scene showed or someone said, and tells the reader what that meant, why it matters, how it works or what to conclude from it. Cut it and the reader loses nothing. Examples of the kind: "That's what they do.", "They don't have to. The dogs do the work.", "It was never about the money.", "Like the numbers were just numbers to her."
 2. Does it say again what the scene already said? The same fact, feeling, pain, gesture, look or smell a second time, in any words, even far apart. Keep the better one and list the other.
 
-Leave alone: a reaction (a curse, a want, a worry, a joke), a fact the beats ask for the first time it comes, speech, and anything a voice rule asks for.
+Leave alone: a reaction (a curse, a want, a worry, a joke), anything a beat asks for (a doubt or a thought included) the first time it comes, speech, and anything a voice rule asks for.
 
 "quote" is the words to cut or change, copied exactly from the scene, a whole sentence where you can. "fix" is what should stand there instead, or "" to cut it. Prefer "".
 
@@ -242,6 +242,7 @@ Reply with JSON only: {"edits": [{"problems": [1], "find": "...", "replace": "..
 - When a problem comes with its own rewritten line, use that line unless it breaks another rule.
 - When a rule asks for something the scene lacks, don't cut: rewrite the flat line so it has it, at about the same length.
 - Otherwise prefer a cut. Take the whole sentence or clause, leave no stray fragment, and reread the sentence as it will stand: it must read naturally and not repeat a word it already has.
+- Change only the words a problem quotes, and what has to change for the sentence to read right. Every sentence you leave is whole: keep its subject, its "the" or "a", and its punctuation. Never turn a whole sentence into a fragment, and never join two sentences so that they say something new.
 - New words are plain, in the scene's person, tense and voice, and follow the voice rules. No comparisons.
 - Never cut or change a beat of the brief, a line of speech a beat asks for, a name or a number, unless that is the problem.
 - For a missing reaction, find the sentence it should follow and replace it with that sentence and one or two short lines of unspoken reaction.
@@ -461,6 +462,17 @@ const VoiceLook = z.object({
   problems: z.array(z.string()).default([]),
 });
 
+/** Most of a line's own words come from one beat or fact, so cutting it would lose something the GM asked for. */
+function fromBrief(b: SceneBrief, line: string): boolean {
+  const stems = (t: string) => new Set((t.toLowerCase().replace(/[’]/g, "'").match(/[\p{L}']{4,}/gu) ?? []).filter((w) => !/^(?:that's|that|this|with|have|from|they|them|then|there|when|what|don't|doesn't|just|like|into|over|were|will|would)$/.test(w)).map((w) => w.slice(0, 5)));
+  const own = [...stems(line)];
+  return [...b.beats, ...b.facts.map((f) => f.text)].some((x) => {
+    const has = stems(x);
+    const shared = own.filter((w) => has.has(w)).length;
+    return shared >= 2 && shared / own.length >= 0.6;
+  });
+}
+
 /** What the line editor goes through one by one: the voice rules, then the habits on the avoid list. */
 const checklist = (b: SceneBrief): string[] => [...new Set([...(b.voice.rules ?? []), ...b.voice.avoid.filter((a) => !isAvoidPhrase(a))])];
 const Cuts = z.array(z.object({ quote: z.string().min(1), fix: z.string().default("") })).default([]);
@@ -480,7 +492,7 @@ export function applyEdits(scene: string, edits: { problems: number[]; find: str
   for (const n of missed) applied.delete(n);
   out = out
     .split(/\n\s*\n/)
-    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim())
+    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").replace(/,+(?=[.!?])/g, "").replace(/([!?])\.(?!\.)|(?<!\.)\.\.(?!\.)/g, (m, x) => x ?? ".").trim())
     .filter(Boolean)
     // An edit can take the full stop with it.
     .map((p) => (/[\p{L}\d]$/u.test(p) ? `${p}.` : p))
@@ -552,6 +564,8 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     try {
       planned = await twice(WRITE_MS, async (ms) => {
         const p = Plan.parse(json((await call([{ role: "system", content: PLAN }, { role: "user", content: renderBrief(asked) }], "low", ms, true)).text));
+        // GLM sometimes stops at a quotation mark inside a note. Half a plan makes half a scene.
+        if (p.beats.length < brief.beats.length) throw new Error("the plan leaves beats out");
         // The brief's own facts are kept, so one marked private stays marked.
         return { ...asked, beats: p.beats, ...(brief.player && { player: { ...brief.player, input: p.input?.trim() || brief.player.input } }) };
       });
@@ -584,14 +598,15 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         const asked = `${shown}\n# Checklist\n\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n") || "(no rules)"}\n\n# New scene\n\n${scene}`;
         // Thinking off: with it on, GLM went through the rules over and over until the reply ran out.
         const r = VoiceLook.parse(json((await call([{ role: "system", content: VOICE_CHECK }, { role: "user", content: asked }], "none", ms, true)).text));
-        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.map((k) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}` })) : []));
+        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.filter((k) => k.fix || !fromBrief(brief, k.quote)).map((k) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}` })) : []));
         return { broken, loose: r.problems, seen: r.rules.map((x) => x.rule) };
       }).catch(() => null);
     const hunt = (scene: string) =>
       twice(0, async (ms) => {
         const r = Hunt.parse(json((await call([{ role: "system", content: HUNT }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "none", ms, true)).text));
         const say = (why: string) => (k: { quote: string; fix: string }) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. ${why}` });
-        return [...r.explains.map(say("It explains what the scene already showed")), ...r.repeats.map(say("The scene already says this"))].filter((x) => scene.includes(x.quote));
+        const kept = (k: { quote: string; fix: string }) => !!k.fix || !fromBrief(brief, k.quote);
+        return [...r.explains.filter(kept).map(say("It explains what the scene already showed")), ...r.repeats.filter(kept).map(say("The scene already says this"))].filter((x) => scene.includes(x.quote));
       }).catch(() => null);
     /** `readers` at once, because each misses some, and the cutting editor beside them. A line two of them quote counts once. */
     const lookVoice = async (scene: string, readers: number) => {
@@ -643,8 +658,10 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         corrected = true;
         // An edit for one problem can take out the line another one quotes.
         const gone = (p: string) => {
-          const line = /^"(.+?)" (?:should (?:read "|go\.)|isn't in the brief\.)/s.exec(p)?.[1];
-          return line !== undefined && !scene.includes(line);
+          const line = /^(?:"(.+?)"|'(.+?)')(?=[\s.,:;])/s.exec(p);
+          const quote = line?.[1] ?? line?.[2];
+          // Two words or fewer may be a name or a rule's own words.
+          return quote !== undefined && wordCount(quote) > 2 && !scene.includes(quote);
         };
         problems = [...slips(scene), ...problems.filter((p, i) => !byCode.has(p) && !done.applied.has(i + 1) && !gone(p))];
         return true;

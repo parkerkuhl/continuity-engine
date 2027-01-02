@@ -250,7 +250,7 @@ describe("slips found by code", () => {
     // Speech the GM asked for word for word is no copy.
     const said = beats.map((x) => `Ana says: "${x}"`);
     expect(copiedNotes({ ...BRIEF, beats: said }, said.join(" "))).toEqual([]);
-    const f = fake([PLAN, scene(beats.join(" ")), look(), edits()]);
+    const f = fake([JSON.stringify({ beats, input: null }), scene(beats.join(" ")), look(), edits()]);
     const w = await f.write({ ...BRIEF, beats, target_words: 130 });
     expect(user(f.sent[3]!)).toContain("copied from the brief's notes");
     expect(w.problems).toEqual([]);
@@ -292,6 +292,31 @@ describe("slips found by code", () => {
     expect(f.hunted).toHaveLength(2);
     expect(w).toMatchObject({ problems: [], voiceChecked: true });
     expect(await fake([PLAN, scene("One."), look()], 1, [], ["no", "no"]).write(BRIEF)).toMatchObject({ voiceChecked: false });
+  });
+
+  it("never cuts a line that carries a beat or a fact", async () => {
+    const line = "I don't know if that's true. Ana was still breathing when I left the yard.";
+    const b = { ...BRIEF, beats: ["Marro doesn't know if it's true."], facts: [{ text: "Ana was still breathing when Marro left the yard.", private: false }] };
+    const f = fake([PLAN, scene(`${line} That's the job.`), look(), edits([1, " That's the job.", ""]), look()], 1, [], [cuts(["That's the job.", "Ana was still breathing when I left the yard."])]);
+    await f.write(b);
+    expect(user(f.sent[3]!)).toContain('1. "That\'s the job." should go');
+    expect(user(f.sent[3]!)).not.toContain('left the yard." should go');
+  });
+
+  it("asks for the plan again when it stops partway through the beats", async () => {
+    const beats = ["Ana refuses.", "Marro asks why.", "Ana points at the gate."];
+    const whole = JSON.stringify({ beats: ["Ana turns the key over.", "Marro asks.", "Ana points."], input: null });
+    const f = fake([PLAN, whole, scene("One."), look()]);
+    expect((await f.write({ ...BRIEF, beats })).planned).toBe(true);
+    expect(user(f.sent[2]!)).toContain("3. Ana points.");
+    // Twice cut short, the scene is written from the brief itself.
+    const g = fake([PLAN, PLAN, scene("One."), look()]);
+    expect((await g.write({ ...BRIEF, beats })).planned).toBe(false);
+    expect(user(g.sent[2]!)).toContain("3. Ana points at the gate.");
+  });
+
+  it("tidies punctuation an edit leaves behind", () => {
+    expect(applyEdits("The sack bounces, tied with twine. He falls, both arms out. Wait... what?", [{ problems: [1], find: " tied with twine", replace: "" }, { problems: [2], find: ", both arms out", replace: "." }]).scene).toBe("The sack bounces. He falls. Wait... what?");
   });
 
   it("sends back details the brief doesn't give, unless invention is open", async () => {
