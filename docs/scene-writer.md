@@ -36,6 +36,9 @@ For a game with no campaign in the wiki, the GM passes `voice` itself and leaves
 - Narration that copies six words in a row from the beats in three places or more is sent back to be told in the character's voice (`copiedNotes`).
 - The same oath more than twice in a scene is a problem too: a rule that asks for swearing got it in every paragraph.
 - `fixes` carries lines the user had corrected, as they were and as they should read, to the writer and the editor. Nothing stores them: the GM passes them while the chat lasts.
+- The brief's words for what someone says are treated as a summary, so the plan and the writer word each line by the speaker's card. A dialogue editor (`SPEAKERS`) then takes the speakers one by one and rewords lines anyone could have said, mottos and missing oaths; only a line the brief puts in quotation marks is left as it is. Before this, lines copied from the brief went through unchecked, because the editors were told to leave what a beat asks for.
+- A narration editor (`NARRATION`) looks for stock lines, for places where the viewpoint character would have something to say and the narration only reports, and for an ending that isn't the End on moment. Code finds the commonest stock lines too (`STOCK`). Both editors read the first draft only.
+- The player's own character's voice card goes along as the narrator's voice (`refreshVoice` returns it as `pcCard`). The GM's block leaves it out, and the writer used to miss it for the same reason.
 - Voice cards come from the brief's `present`, not from the scene open in the wiki, which may be an earlier one.
 - GLM's check misses small errors of fact, so the GM reads every scene against the wiki before posting it.
 - A brief that repeats four or more words in a row of something the PC doesn't know about a page in the scene is refused before anything is sent (`RulesEngine.briefLeaks`). A reworded secret still gets through, so the GM prompt says to leave secrets out.
