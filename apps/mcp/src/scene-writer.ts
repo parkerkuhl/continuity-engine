@@ -144,7 +144,7 @@ const WRITE = `You write scenes for interactive fiction. The user gives you a br
 - Cover every beat in order. The beats are notes, not prose: keep who, what, how many and what is said, and tell each one the way the viewpoint character would, in the voice. Never copy a note's wording.
 - Stop at the moment named under "End on".
 - If the brief leaves something unexplained, leave it unexplained. Never leave a placeholder or a note to the reader.
-- Put speech in double quotation marks.
+- Put speech in double quotation marks. What a beat has someone say, they say on the page in their own voice. Never report it ("Ana says I can't have the key").
 - Reply with the scene only: no title, headings, preamble or comments.
 
 The story is written one turn at a time. After the brief you may get notes on the story so far:
@@ -157,6 +157,8 @@ Don't fill space with background noise, light or weather. Most turns need none. 
 Show a gesture, a prop in use, a pain or a look once, then leave it. Show a thing and move on: don't add what it means or what someone didn't say.
 A voice rule that asks for something (a temper, a smell, slang, a kind of sentence) has to show on the page more than once, in different words each time. Keeping the other rules is no reason to go flat.
 A thought is a reaction: a curse, a want, a worry, a joke. It never works out or sums up what the scene just showed.
+Say a thing once. Don't come back to it later in other words, and don't tell it again as a thought.
+Most sentences are whole, with their subject ("I flex my hand", not "Flex my hand"). A fragment is for a jolt: never two in a row.
 Write what happened, not what it was like. Use a comparison only if the voice rules allow it and the reader would be lost without it.
 Vary how sentences open. If the brief has voice rules, they come before the voice sample and before length: a shorter scene is better than one that breaks them.
 Don't ask or answer anything that would be the player's next move.`;
@@ -172,8 +174,8 @@ Reply with one JSON object and nothing else:
 
 Rules:
 
-1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Someone the brief has saying nothing stays quiet. Keep each note under 40 words. Plan only as much as fits the length.
-2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look and pain to one note only. Plan no comparisons. Follow the voice rules, and when one asks for something (a temper, a smell, slang), give it to two or three notes. A note with a thought holds a reaction (a curse, a want, a worry, a joke), never what something means or what it shows.
+1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Write out each line of speech the way the person says it, after their name and a colon (Ana, aloud: You can't have the key.). Someone the brief has saying nothing stays quiet. Keep each note under 40 words, with no quotation marks in it. Plan only as much as fits the length.
+2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look, pain, fact and thought to one note only. Plan no comparisons. Follow the voice rules, and when one asks for something (a temper, a smell, slang), give it to two or three notes. A note with a thought holds a reaction (a curse, a want, a worry, a joke), never what something means or what it shows.
 3. Obey the brief's Invention section, its player limit and its avoid list. Invent no names, history, injuries or lasting facts unless it allows them, and nothing about what anyone said, did or felt before this scene. Leave unexplained what it says to leave unexplained. Put nothing marked PRIVATE in a note.
 4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null. If there is an Inner voice line and the character learns something big, one note gives their unspoken reaction to it.
 5. The last beat is the End on moment. Nothing comes after it.
@@ -191,6 +193,12 @@ List only problems that would confuse a player or break a later turn:
 - a body, number or position that doesn't add up. Count again: two fingers missing from a hand leaves three
 - a private fact stated or hinted at
 - something from "Already used" used again
+- a line that makes no sense where it stands: who or what it means is unclear, or it doesn't follow from the line before
+
+Then, under "details", go through the scene line by line and list what it states as true about the past, a body or an injury, who has or owns something, where someone is, a number, or a reason. Leave out anything said word for word in a beat, and passing things nobody needs to remember (weather, a smell, how a door looks). At most 15. For each:
+- "quote": the words, copied exactly from the scene
+- "from": the beat, fact or note that gives it, in a few words, or null when nothing in the brief or the notes gives it. What anyone does, feels, guesses, looks or sounds like in this moment is no detail.
+Don't repeat under "problems" what you list here.
 
 Length is checked elsewhere: never list it.
 
@@ -198,9 +206,9 @@ Then keep the notes up to date from this scene alone:
 - "settled": concrete details a later turn could contradict, such as where objects and people are, who holds what, amounts, looks. Short. At most 5.
 - "used": background sounds, light, repeated gestures, comparisons and pet phrases in this scene, each in a few words. At most 6. Leave out objects the plot needs.
 
-Reply with JSON only: {"problems": ["..."], "settled": ["..."], "used": ["..."]}`;
+Reply with JSON only: {"problems": ["..."], "details": [{"quote": "...", "from": "..."}], "settled": ["..."], "used": ["..."]}`;
 
-const VOICE_CHECK = `You are the line editor of a story written one turn at a time. You get the brief for a turn, the new scene, and a numbered checklist of the story's voice rules. Another editor checks the facts. You check only how it is written.
+const VOICE_CHECK = `You are the line editor of a story written one turn at a time. You get the brief for a turn, the new scene, and a numbered checklist of the story's voice rules. Another editor checks the facts. You check only how it is written. A third looks for lines that explain or repeat, so leave those unless a rule on the checklist is about them.
 
 Go through the checklist one number at a time and read the whole scene again for each. Every number gets an answer.
 - A rule that forbids something is broken by any line that does it. Quote each one. The examples in a rule only show the kind of thing meant: look for others like them.
@@ -208,14 +216,23 @@ Go through the checklist one number at a time and read the whole scene again for
 - A rule may allow exceptions. Respect them, and never list what the beats ask for.
 
 Then, under "problems", list any place where the scene:
-- shows the same gesture or habit more than once (chewing, chewing again), or describes the same pain or feeling more than once
-- follows something shown with a line that explains it, sums it up, says what it meant, or says what wasn't said
 - adds a comparison (like, as if, the way) that only decorates
 - has the viewpoint character learn something big with no reaction from them, if the brief has an Inner voice line
 
 "quote" is copied exactly from the scene. "fix" is the line as it should read, in the scene's voice, or "" to cut it. Don't list the same words twice.
 
 Reply with JSON only: {"rules": [{"rule": 1, "breaks": [{"quote": "...", "fix": "..."}]}, {"rule": 2, "breaks": []}], "problems": ["..."]}`;
+
+const HUNT = `You are the cutting editor of a story written one turn at a time. You get the brief for a turn and the new scene. You look for two faults and nothing else. Read the scene sentence by sentence, and ask both questions of each one.
+
+1. Does it explain? It follows something the scene showed or someone said, and tells the reader what that meant, why it matters, how it works or what to conclude from it. Cut it and the reader loses nothing. Examples of the kind: "That's what they do.", "They don't have to. The dogs do the work.", "It was never about the money.", "Like the numbers were just numbers to her."
+2. Does it say again what the scene already said? The same fact, feeling, pain, gesture, look or smell a second time, in any words, even far apart. Keep the better one and list the other.
+
+Leave alone: a reaction (a curse, a want, a worry, a joke), anything a beat asks for (a doubt or a thought included) the first time it comes, speech, and anything a voice rule asks for.
+
+"quote" is the words to cut or change, copied exactly from the scene, a whole sentence where you can. "fix" is what should stand there instead, or "" to cut it. Prefer "".
+
+Reply with JSON only: {"explains": [{"quote": "...", "fix": ""}], "repeats": [{"quote": "...", "fix": ""}]}`;
 
 const EDIT = `You fix slips in a scene of interactive fiction with the smallest edits that work. You get the brief, the scene and a numbered list of problems.
 
@@ -225,6 +242,7 @@ Reply with JSON only: {"edits": [{"problems": [1], "find": "...", "replace": "..
 - When a problem comes with its own rewritten line, use that line unless it breaks another rule.
 - When a rule asks for something the scene lacks, don't cut: rewrite the flat line so it has it, at about the same length.
 - Otherwise prefer a cut. Take the whole sentence or clause, leave no stray fragment, and reread the sentence as it will stand: it must read naturally and not repeat a word it already has.
+- Change only the words a problem quotes, and what has to change for the sentence to read right. Every sentence you leave is whole: keep its subject, its "the" or "a", and its punctuation. Never turn a whole sentence into a fragment, and never join two sentences so that they say something new.
 - New words are plain, in the scene's person, tense and voice, and follow the voice rules. No comparisons.
 - Never cut or change a beat of the brief, a line of speech a beat asks for, a name or a number, unless that is the problem.
 - For a missing reaction, find the sentence it should follow and replace it with that sentence and one or two short lines of unspoken reaction.
@@ -328,6 +346,59 @@ export function voiceSlips(b: SceneBrief, scene: string): string[] {
   return out;
 }
 
+/** Opens without its subject ("Can't shake it."), or with a word that usually starts a fragment. */
+const NO_SUBJECT = /^(?:(?:can|could|do|did|does|won|would|was|is|have|has|ain)(?:n't|'t)|wish|guess|figure|hope|want|feels?|looks?|keeps?|goes|holds?|fills|hits|lands|steps|throbs|takes|smells)\b/i;
+const FRAGMENT = /^(?:barely|got|just|no|not|never|still)\b(?!.*\b(?:I|you|he|she|it|we|they|there|one)\b)/i;
+/** Very short but whole: "I run.", "The door opens.", "Eleven walked out." */
+const WHOLE = /^(?:.*\b(?:I|you|he|she|it|we|they)\b.*|(?:the|my|his|her|its|our|their|everything|everyone|nothing|nobody|no one) .*\w(?:s|ed)|\S+ .*\w{2}ed\b.*)[.!?]$/i;
+/** Short sentences that are only a fragment or drop their subject, paragraph by paragraph. Lines with speech in them are left out. */
+function choppy(text: string): { all: number; found: string[]; runs: string[] } {
+  const out = { all: 0, found: [] as string[], runs: [] as string[] };
+  for (const p of unspoken(text).split(/\n+/)) {
+    let run: string[] = [];
+    const end = () => {
+      if (run.length > 2) out.runs.push(run.join(" "));
+      run = [];
+    };
+    for (const s of p.split(/(?<=[.!?])\s+/).filter(Boolean)) {
+      const n = wordCount(s);
+      const quoted = s.includes('"');
+      if (!quoted) out.all++;
+      if (!quoted && ((n <= 3 && !WHOLE.test(s)) || (n <= 10 && (NO_SUBJECT.test(s) || FRAGMENT.test(s))))) {
+        out.found.push(s);
+        run.push(s);
+      } else end();
+    }
+    end();
+  }
+  return out;
+}
+/** A share of short fragments that reads like a voice; more reads like a habit. */
+const CHOPPY = 0.22;
+
+/** Fragments and dropped subjects past what the campaign's own voice sample has. A voice described as clipped is left alone. */
+export function choppySlips(b: SceneBrief, scene: string): string[] {
+  if (/\b(?:clipped|fragment\w*|staccato|telegraphic|choppy)\b/i.test(b.voice.description)) return [];
+  const sample = choppy(b.voice.sample ?? "");
+  const allowed = Math.max(CHOPPY, sample.all >= 5 ? sample.found.length / sample.all : 0);
+  const { all, found, runs } = choppy(scene);
+  const out = sample.runs.length ? [] : runs.map((r) => `"${r}" is a run of fragments. Join them, or give them their subjects back`);
+  if (found.length >= 8 && found.length / all > allowed)
+    out.push(`${found.length} of ${all} sentences are fragments or drop their subject, such as ${found.slice(0, 8).map((x) => `"${x}"`).join(", ")}. Join about ${Math.ceil(found.length - all * allowed) + 1} of them to the sentence beside them, or give them their subject back`);
+  return out;
+}
+
+/** Speech told instead of spoken: "Ana says the gate is shut." with no quotation marks near it. */
+const REPORTED = /(?:^|[.!?]\s+)((?:[\p{Lu}][\p{L}'-]+|He|She|They)(?: [\p{Lu}][\p{L}'-]+)? (?:says|said|asks|asked|tells|told|answers|answered)(?! (?:it|so|this|that|nothing|no more|again)\b[^.!?]{0,20}[.!?])(?:\s+[^\s".!?]+){4,}[.!?])/gu;
+export function reportedSpeech(scene: string): string[] {
+  return scene
+    .replace(/[“”]/g, '"')
+    .replace(/[’]/g, "'")
+    .split(/\n+/)
+    .filter((p) => !p.includes('"'))
+    .flatMap((p) => [...p.matchAll(REPORTED)].map((m) => `"${m[1]}" reports what someone says. Put the words in double quotation marks, as they would say them`));
+}
+
 /** Slips that code finds more surely than the editor does: copied sample wording and made-up names. */
 export function sceneSlips(b: SceneBrief, scene: string): string[] {
   const out: string[] = [];
@@ -389,15 +460,34 @@ const Reply = z.object({
   usage: z.object({ cost: z.number().optional() }).optional(),
 });
 const Plan = z.object({ beats: z.array(text).min(1), input: z.string().nullish() });
-const Look = z.object({ problems: z.array(z.string()), settled: z.array(z.string()), used: z.array(z.string()) });
+const Look = z.object({
+  problems: z.array(z.string()),
+  /** What the scene states as true, and where the brief gives it. "null" in quotes counts as null. */
+  details: z.array(z.object({ quote: z.string().min(1), from: z.string().nullish().transform((x) => (x && !/^(?:null|none)$/i.test(x.trim()) ? x : null)) })).default([]),
+  settled: z.array(z.string()),
+  used: z.array(z.string()),
+});
 
 const VoiceLook = z.object({
   rules: z.array(z.object({ rule: z.number(), breaks: z.array(z.object({ quote: z.string(), fix: z.string().default("") })).default([]) })).default([]),
   problems: z.array(z.string()).default([]),
 });
 
+/** Most of a line's own words come from one beat or fact, so cutting it would lose something the GM asked for. */
+function fromBrief(b: SceneBrief, line: string): boolean {
+  const stems = (t: string) => new Set((t.toLowerCase().replace(/[’]/g, "'").match(/[\p{L}']{4,}/gu) ?? []).filter((w) => !/^(?:that's|that|this|with|have|from|they|them|then|there|when|what|don't|doesn't|just|like|into|over|were|will|would)$/.test(w)).map((w) => w.slice(0, 5)));
+  const own = [...stems(line)];
+  return [...b.beats, ...b.facts.map((f) => f.text)].some((x) => {
+    const has = stems(x);
+    const shared = own.filter((w) => has.has(w)).length;
+    return shared >= 2 && shared / own.length >= 0.6;
+  });
+}
+
 /** What the line editor goes through one by one: the voice rules, then the habits on the avoid list. */
 const checklist = (b: SceneBrief): string[] => [...new Set([...(b.voice.rules ?? []), ...b.voice.avoid.filter((a) => !isAvoidPhrase(a))])];
+const Cuts = z.array(z.object({ quote: z.string().min(1), fix: z.string().default("") })).default([]);
+const Hunt = z.object({ explains: Cuts, repeats: Cuts });
 const Edits = z.object({ edits: z.array(z.object({ problems: z.array(z.number()), find: z.string().min(1), replace: z.string() })) });
 
 /** Applies each edit whose words are in the scene exactly once. `applied` holds the numbers of the problems all of whose edits went in. */
@@ -413,7 +503,7 @@ export function applyEdits(scene: string, edits: { problems: number[]; find: str
   for (const n of missed) applied.delete(n);
   out = out
     .split(/\n\s*\n/)
-    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim())
+    .map((p) => p.replace(/ {2,}/g, " ").replace(/ +([.,!?])/g, "$1").replace(/,+(?=[.!?])/g, "").replace(/([!?])\.(?!\.)|(?<!\.)\.\.(?!\.)/g, (m, x) => x ?? ".").replace(/(?<=^|[.!?] )([^.!?"]{8,}[.!?])(?: \1)+(?= |$)/g, "$1").trim())
     .filter(Boolean)
     // An edit can take the full stop with it.
     .map((p) => (/[\p{L}\d]$/u.test(p) ? `${p}.` : p))
@@ -485,6 +575,8 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     try {
       planned = await twice(WRITE_MS, async (ms) => {
         const p = Plan.parse(json((await call([{ role: "system", content: PLAN }, { role: "user", content: renderBrief(asked) }], "low", ms, true)).text));
+        // GLM sometimes stops at a quotation mark inside a note. Half a plan makes half a scene.
+        if (p.beats.length < brief.beats.length) throw new Error("the plan leaves beats out");
         // The brief's own facts are kept, so one marked private stays marked.
         return { ...asked, beats: p.beats, ...(brief.player && { player: { ...brief.player, input: p.input?.trim() || brief.player.input } }) };
       });
@@ -503,7 +595,13 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       });
     // The check goes by the GM's own brief, so it catches what the plan made up.
     const look = (scene: string) =>
-      twice(0, async (ms) => Look.parse(json((await call([{ role: "system", content: CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "medium", ms, true)).text))).catch(() => null);
+      twice(0, async (ms) => Look.parse(json((await call([{ role: "system", content: CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "medium", ms, true)).text)))
+        .then(({ details, ...r }) => ({
+          ...r,
+          // With open invention the scene may make up what it likes.
+          problems: [...r.problems, ...(brief.invention === "open" ? [] : details.filter((d) => !d.from && scene.includes(d.quote)).map((d) => `"${d.quote}" isn't in the brief. Cut it, or say only what the brief gives`))],
+        }))
+        .catch(() => null);
 
     const rules = checklist(brief);
     const readVoice = (scene: string) =>
@@ -511,18 +609,26 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         const asked = `${shown}\n# Checklist\n\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n") || "(no rules)"}\n\n# New scene\n\n${scene}`;
         // Thinking off: with it on, GLM went through the rules over and over until the reply ran out.
         const r = VoiceLook.parse(json((await call([{ role: "system", content: VOICE_CHECK }, { role: "user", content: asked }], "none", ms, true)).text));
-        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.map((k) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}` })) : []));
+        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.filter((k) => k.fix || !fromBrief(brief, k.quote)).map((k) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}` })) : []));
         return { broken, loose: r.problems, seen: r.rules.map((x) => x.rule) };
       }).catch(() => null);
-    /** `readers` at once, because each misses some. A line two of them quote counts once. */
+    const hunt = (scene: string) =>
+      twice(0, async (ms) => {
+        const r = Hunt.parse(json((await call([{ role: "system", content: HUNT }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "none", ms, true)).text));
+        const say = (why: string) => (k: { quote: string; fix: string }) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. ${why}` });
+        const kept = (k: { quote: string; fix: string }) => !!k.fix || !fromBrief(brief, k.quote);
+        return [...r.explains.filter(kept).map(say("It explains what the scene already showed")), ...r.repeats.filter(kept).map(say("The scene already says this"))].filter((x) => scene.includes(x.quote));
+      }).catch(() => null);
+    /** `readers` at once, because each misses some, and the cutting editor beside them. A line two of them quote counts once. */
     const lookVoice = async (scene: string, readers: number) => {
-      const reads = (await Promise.all(Array.from({ length: readers }, () => readVoice(scene)))).filter((x) => x !== null);
-      if (!reads.length) return null;
-      const broken = new Map(reads.flatMap((x) => x.broken).reverse().map((x) => [x.quote, x.text]));
+      const [cuts, ...all] = await Promise.all([hunt(scene), ...Array.from({ length: readers }, () => readVoice(scene))]);
+      const reads = all.filter((x) => x !== null);
+      if (!reads.length && !cuts) return null;
+      const broken = new Map([...reads.flatMap((x) => x.broken), ...(cuts ?? [])].reverse().map((x) => [x.quote, x.text]));
       const seen = new Set(reads.flatMap((x) => x.seen));
-      return { problems: [...[...broken.values()].reverse(), ...new Set(reads.flatMap((x) => x.loose))], all: rules.every((_, i) => seen.has(i + 1)) };
+      return { problems: [...[...broken.values()].reverse(), ...new Set(reads.flatMap((x) => x.loose))], all: !!cuts && reads.length > 0 && rules.every((_, i) => seen.has(i + 1)) };
     };
-    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...copiedNotes(brief, scene)];
+    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...reportedSpeech(scene), ...choppySlips(brief, scene), ...copiedNotes(brief, scene)];
     /** Both editors at once, so the second one adds no wait. */
     const review = async (scene: string, readers = 2) => {
       const [facts, voice] = await Promise.all([look(scene), lookVoice(scene, readers)]);
@@ -563,8 +669,10 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         corrected = true;
         // An edit for one problem can take out the line another one quotes.
         const gone = (p: string) => {
-          const line = /^"(.+?)" should (?:read "|go\.)/s.exec(p)?.[1];
-          return line !== undefined && !scene.includes(line);
+          const line = /^(?:"(.+?)"|'(.+?)')(?=[\s.,:;])/s.exec(p);
+          const quote = line?.[1] ?? line?.[2];
+          // Two words or fewer may be a name or a rule's own words.
+          return quote !== undefined && wordCount(quote) > 2 && !scene.includes(quote);
         };
         problems = [...slips(scene), ...problems.filter((p, i) => !byCode.has(p) && !done.applied.has(i + 1) && !gone(p))];
         return true;

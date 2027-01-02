@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, applyEdits, copiedNotes, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, reportedSpeech, applyEdits, choppySlips, copiedNotes, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -16,14 +16,17 @@ const BRIEF: SceneBrief = {
   voice: { description: "Clipped.", avoid: [] },
 };
 const PLAN = JSON.stringify({ beats: ["Ana turns the key over."], input: null });
+/** What the cutting editor answers: lines that explain, lines that repeat. */
+const cuts = (explains: string[], repeats: string[] = []) => JSON.stringify({ explains: explains.map((quote) => ({ quote, fix: "" })), repeats: repeats.map((quote) => ({ quote, fix: "" })) });
 const look = (problems: string[] = [], settled: string[] = [], used: string[] = []) => JSON.stringify({ problems, settled, used });
 const edits = (...e: [number, string, string][]) => JSON.stringify({ edits: e.map(([n, find, replace]) => ({ problems: [n], find, replace })) });
 const scene = (first: string) => `${first} ${"word ".repeat(99).trim()}`;
 
 /** A stand-in for OpenRouter that answers in order; the voice editor, asked at the same time as the other one, answers from `voice`. A number is an HTTP status; each answer takes `seconds`. */
-function fake(answers: (string | number)[], seconds = 1, voice: (string | number)[] = []) {
+function fake(answers: (string | number)[], seconds = 1, voice: (string | number)[] = [], hunt: (string | number)[] = []) {
   const sent: { messages: { role: string; content: string }[] }[] = [];
   const voiced: typeof sent = [];
+  const hunted: typeof sent = [];
   let clock = 0;
   const fetch = (async (_url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string);
@@ -31,6 +34,9 @@ function fake(answers: (string | number)[], seconds = 1, voice: (string | number
     if (body.messages[0].content.startsWith("You are the line editor")) {
       voiced.push(body);
       a = voice[voiced.length - 1] ?? JSON.stringify({ problems: [] });
+    } else if (body.messages[0].content.startsWith("You are the cutting editor")) {
+      hunted.push(body);
+      a = hunt[hunted.length - 1] ?? cuts([]);
     } else {
       sent.push(body);
       clock += seconds * 1000;
@@ -40,7 +46,7 @@ function fake(answers: (string | number)[], seconds = 1, voice: (string | number
     if (typeof a === "number") return new Response("{}", { status: a });
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: a } }], usage: { cost: 0.01 } }));
   }) as unknown as typeof globalThis.fetch;
-  return { sent, voiced, write: openRouterWriter("k", { fetch, now: () => clock }) };
+  return { sent, voiced, hunted, write: openRouterWriter("k", { fetch, now: () => clock }) };
 }
 const user = (m: { messages: { content: string }[] }) => m.messages[1]!.content;
 
@@ -50,7 +56,7 @@ describe("the writer", () => {
     const w = await f.write(BRIEF);
     expect(w).toMatchObject({ problems: [], settled: ["key in her hand"], used: ["key turning"], planned: true, corrected: false });
     expect(w.scene).toMatch(/^One\./);
-    expect(w.cost).toBeCloseTo(0.05);
+    expect(w.cost).toBeCloseTo(0.06);
     expect(w.voiceChecked).toBe(true);
     expect(user(f.sent[1]!)).toContain("Ana turns the key over.");
     expect(user(f.sent[1]!)).not.toContain("Ana refuses.");
@@ -244,7 +250,7 @@ describe("slips found by code", () => {
     // Speech the GM asked for word for word is no copy.
     const said = beats.map((x) => `Ana says: "${x}"`);
     expect(copiedNotes({ ...BRIEF, beats: said }, said.join(" "))).toEqual([]);
-    const f = fake([PLAN, scene(beats.join(" ")), look(), edits()]);
+    const f = fake([JSON.stringify({ beats, input: null }), scene(beats.join(" ")), look(), edits()]);
     const w = await f.write({ ...BRIEF, beats, target_words: 130 });
     expect(user(f.sent[3]!)).toContain("copied from the brief's notes");
     expect(w.problems).toEqual([]);
@@ -275,6 +281,75 @@ describe("slips found by code", () => {
     const said = JSON.stringify({ rules: [{ rule: 1, breaks: [{ quote: "She sits.", fix: "" }, { quote: "She sits. It hurts.", fix: "She falls." }] }], problems: [] });
     const f = fake([PLAN, scene("She sits. It hurts."), look(), edits([2, "She sits. It hurts.", "She falls."]), look()], 1, [said, said]);
     expect((await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["Plain."] } })).problems).toEqual([]);
+  });
+
+  it("has lines that explain or repeat cut, and looks for them again after the edits", async () => {
+    const f = fake([PLAN, scene("She digs. That's the job. She digs again."), look(), edits([1, "That's the job. ", ""], [2, " She digs again.", ""]), look()], 1, [], [cuts(["That's the job.", "Not in the scene."], ["She digs again."])]);
+    const w = await f.write(BRIEF);
+    expect(user(f.sent[3]!)).toContain('1. "That\'s the job." should go. It explains what the scene already showed\n2. "She digs again." should go. The scene already says this');
+    expect(user(f.sent[3]!)).not.toContain("Not in the scene.");
+    expect(w.scene).toMatch(/^She digs\. word/);
+    expect(f.hunted).toHaveLength(2);
+    expect(w).toMatchObject({ problems: [], voiceChecked: true });
+    expect(await fake([PLAN, scene("One."), look()], 1, [], ["no", "no"]).write(BRIEF)).toMatchObject({ voiceChecked: false });
+  });
+
+  it("never cuts a line that carries a beat or a fact", async () => {
+    const line = "I don't know if that's true. Ana was still breathing when I left the yard.";
+    const b = { ...BRIEF, beats: ["Marro doesn't know if it's true."], facts: [{ text: "Ana was still breathing when Marro left the yard.", private: false }] };
+    const f = fake([PLAN, scene(`${line} That's the job.`), look(), edits([1, " That's the job.", ""]), look()], 1, [], [cuts(["That's the job.", "Ana was still breathing when I left the yard."])]);
+    await f.write(b);
+    expect(user(f.sent[3]!)).toContain('1. "That\'s the job." should go');
+    expect(user(f.sent[3]!)).not.toContain('left the yard." should go');
+  });
+
+  it("asks for the plan again when it stops partway through the beats", async () => {
+    const beats = ["Ana refuses.", "Marro asks why.", "Ana points at the gate."];
+    const whole = JSON.stringify({ beats: ["Ana turns the key over.", "Marro asks.", "Ana points."], input: null });
+    const f = fake([PLAN, whole, scene("One."), look()]);
+    expect((await f.write({ ...BRIEF, beats })).planned).toBe(true);
+    expect(user(f.sent[2]!)).toContain("3. Ana points.");
+    // Twice cut short, the scene is written from the brief itself.
+    const g = fake([PLAN, PLAN, scene("One."), look()]);
+    expect((await g.write({ ...BRIEF, beats })).planned).toBe(false);
+    expect(user(g.sent[2]!)).toContain("3. Ana points at the gate.");
+  });
+
+  it("finds speech that is told instead of spoken", () => {
+    expect(reportedSpeech("Sera says the trials end tonight. The pit's been sold.\n\nAna asks whether I want the key back.")).toHaveLength(2);
+    expect(reportedSpeech('Sera says, "The trials end tonight."\n\n"Go," Ana says and turns to the far door.\n\nShe says nothing. She says it again, slow.')).toEqual([]);
+  });
+
+  it("leaves a sentence an edit doubled only once", () => {
+    expect(applyEdits("He went down. He was alive an hour ago. X.", [{ problems: [1], find: "X.", replace: "He was alive an hour ago." }]).scene).toBe("He went down. He was alive an hour ago.");
+  });
+
+  it("tidies punctuation an edit leaves behind", () => {
+    expect(applyEdits("The sack bounces, tied with twine. He falls, both arms out. Wait... what?", [{ problems: [1], find: " tied with twine", replace: "" }, { problems: [2], find: ", both arms out", replace: "." }]).scene).toBe("The sack bounces. He falls. Wait... what?");
+  });
+
+  it("sends back details the brief doesn't give, unless invention is open", async () => {
+    const details = JSON.stringify({ problems: [], settled: [], used: [], details: [{ quote: "She has his knife.", from: null }, { quote: "Ana is a guard.", from: "fact 1" }, { quote: "She lost an eye.", from: "null" }, { quote: "Gone already.", from: null }] });
+    const text = scene("Ana is a guard. She has his knife. She lost an eye.");
+    const f = fake([PLAN, text, details, edits([1, "She has his knife. ", ""]), details]);
+    const w = await f.write(BRIEF);
+    expect(user(f.sent[3]!)).toContain("# Problems\n\n1. \"She has his knife.\" isn't in the brief. Cut it, or say only what the brief gives\n2. \"She lost an eye.\" isn't");
+    expect(user(f.sent[3]!)).not.toMatch(/"(Ana is a guard|Gone already)\." isn't/);
+    expect(w.problems).toEqual([expect.stringContaining("She lost an eye.")]);
+    expect((await fake([PLAN, text, details]).write({ ...BRIEF, invention: "open" })).problems).toEqual([]);
+  });
+
+  it("finds runs of fragments and a scene full of them, but leaves a clipped voice alone", () => {
+    const b = { ...BRIEF, voice: { description: "Rough and cocky.", avoid: [] } };
+    const whole = "I put the tally on the desk and wait for her to look up. ";
+    expect(choppySlips(b, whole.repeat(5) + "Can't shake it. Salt and mud.")).toEqual([]);
+    expect(choppySlips(b, whole + "Just him. Nobody behind. Can't see his face.")).toEqual([expect.stringContaining('"Just him. Nobody behind. Can\'t see his face." is a run')]);
+    const many = `${whole}Can't shake it. `.repeat(9);
+    expect(choppySlips(b, many)).toEqual([expect.stringMatching(/^9 of 18 sentences .* Join about 7 /)]);
+    expect(choppySlips({ ...b, voice: { ...b.voice, sample: many } }, many)).toEqual([]);
+    expect(choppySlips(BRIEF, many)).toEqual([]);
+    // Whole sentences that only start like one, and speech.
+    expect(choppySlips(b, 'No, I said it. Just then he turned. Never did he look. I run. The door opens. Eleven walked out. "Get out. Now. Go."')).toEqual([]);
   });
 
   it("finds sentences that keep opening the same way", () => {
