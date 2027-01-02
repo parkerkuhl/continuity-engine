@@ -50,7 +50,7 @@ describe("the writer", () => {
     const w = await f.write(BRIEF);
     expect(w).toMatchObject({ problems: [], settled: ["key in her hand"], used: ["key turning"], planned: true, corrected: false });
     expect(w.scene).toMatch(/^One\./);
-    expect(w.cost).toBeCloseTo(0.04);
+    expect(w.cost).toBeCloseTo(0.05);
     expect(w.voiceChecked).toBe(true);
     expect(user(f.sent[1]!)).toContain("Ana turns the key over.");
     expect(user(f.sent[1]!)).not.toContain("Ana refuses.");
@@ -70,7 +70,8 @@ describe("the writer", () => {
     expect(user(f.sent[3]!)).toContain("1. wrong name\n2. too vague");
     expect(w).toMatchObject({ problems: ["too vague"], used: ["old"], corrected: true });
     expect(w.scene).toMatch(/^Ana waits\./);
-    expect(f.voiced).toHaveLength(2);
+    // Two voice readers at once, then one more after the edits.
+    expect(f.voiced).toHaveLength(3);
   });
 
   it("keeps the scene when the edits fail or cut most of it", async () => {
@@ -119,13 +120,13 @@ describe("the writer", () => {
     expect(await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["No gesture twice."] } })).toMatchObject({ problems: [], corrected: true });
     expect(user(f.sent[3]!)).toContain("chews twice");
     expect(user(f.voiced[0]!)).toContain("1. No gesture twice.");
-    expect(await fake([PLAN, scene("One."), look()], 1, ["no", "no"]).write(BRIEF)).toMatchObject({ problems: [], voiceChecked: false });
+    expect(await fake([PLAN, scene("One."), look()], 1, ["no", "no", "no", "no"]).write(BRIEF)).toMatchObject({ problems: [], voiceChecked: false });
   });
 
   it("has the line editor answer for every rule, and reads the scene again after the edits", async () => {
     const first = JSON.stringify({ rules: [{ rule: 1, breaks: [{ quote: "She sits.", fix: "She drops like a sack." }] }, { rule: 2, breaks: [] }] });
     const second = JSON.stringify({ rules: [{ rule: 1, breaks: [] }, { rule: 2, breaks: [{ quote: "She drops.", fix: "She drops, swearing." }] }] });
-    const f = fake([PLAN, scene("She sits."), look([], ["standing"], ["a sit"]), edits([1, "She sits.", "She drops."]), look([], ["sitting"], ["a drop"]), edits([1, "She drops.", "She drops, swearing."])], 1, [first, second]);
+    const f = fake([PLAN, scene("She sits."), look([], ["standing"], ["a sit"]), edits([1, "She sits.", "She drops."]), look([], ["sitting"], ["a drop"]), edits([1, "She drops.", "She drops, swearing."])], 1, [first, first, second]);
     const w = await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["Plain.", "Her temper shows."], avoid: ["Neat closing stings"] } });
     expect(user(f.voiced[0]!)).toContain("# Checklist\n\n1. Plain.\n2. Her temper shows.\n3. Neat closing stings");
     expect(user(f.sent[3]!)).toContain('"She sits." should read "She drops like a sack.". Rule: Plain.');
@@ -265,6 +266,17 @@ describe("slips found by code", () => {
     expect(v({ watch: [{ phrase: "ears", rule: "No red ears." }] }, "Her ears burn. Years pass.")).toEqual(['"ears" goes against this rule: No red ears.']);
     expect(v({ watch: [{ phrase: "key", rule: "No keys." }] }, "The key is hers.")).toEqual([]); // the brief gives it
   });
+  it("finds an oath said over and over", () => {
+    expect(voiceSlips(BRIEF, "Salt-damned door. The salt-damned lock. I kick it.")).toEqual([]);
+    expect(voiceSlips(BRIEF, "Salt-damned door. The salt-damned lock. Salt-damned day.")).toEqual([expect.stringContaining('"salt-damned" comes 3 times')]);
+  });
+
+  it("drops a problem when another edit took out the line it quotes", async () => {
+    const said = JSON.stringify({ rules: [{ rule: 1, breaks: [{ quote: "She sits.", fix: "" }, { quote: "She sits. It hurts.", fix: "She falls." }] }], problems: [] });
+    const f = fake([PLAN, scene("She sits. It hurts."), look(), edits([2, "She sits. It hurts.", "She falls."]), look()], 1, [said, said]);
+    expect((await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["Plain."] } })).problems).toEqual([]);
+  });
+
   it("finds sentences that keep opening the same way", () => {
     expect(voiceSlips(BRIEF, "He sits. He waits. He looks up. He nods. He stands. He goes. He stops. Rain falls.")[0]).toContain('open with "he"');
   });

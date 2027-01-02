@@ -4,7 +4,7 @@
  *
  * The prompts were tested in Parker's AI-Model repo (`tools/play_story.py`, `training/prompts/plan-scene.md`).
  */
-import { containsPhrase, findPatterns, impliedPatterns, isAvoidPhrase, PATTERN_LABELS, sharedPhrases, type ProsePattern } from "@continuity/core";
+import { containsPhrase, findPatterns, impliedPatterns, isAvoidPhrase, listsOfThree, PATTERN_LABELS, sharedPhrases, type ProsePattern } from "@continuity/core";
 import { z } from "zod";
 
 export const WRITER_MODEL = "z-ai/glm-5.2";
@@ -155,7 +155,7 @@ Say every fact, number and name in the beats outright, since later turns depend 
 If a beat or the brief doesn't say whose something is, why something happened or what something means, don't decide it.
 Don't fill space with background noise, light or weather. Most turns need none. Prefer what people say and do.
 Show a gesture, a prop in use, a pain or a look once, then leave it. Show a thing and move on: don't add what it means or what someone didn't say.
-A voice rule that asks for something (a temper, a smell, slang, a kind of sentence) has to show on the page more than once. Keeping the other rules is no reason to go flat.
+A voice rule that asks for something (a temper, a smell, slang, a kind of sentence) has to show on the page more than once, in different words each time. Keeping the other rules is no reason to go flat.
 A thought is a reaction: a curse, a want, a worry, a joke. It never works out or sums up what the scene just showed.
 Write what happened, not what it was like. Use a comparison only if the voice rules allow it and the reader would be lost without it.
 Vary how sentences open. If the brief has voice rules, they come before the voice sample and before length: a shorter scene is better than one that breaks them.
@@ -309,11 +309,14 @@ export function voiceSlips(b: SceneBrief, scene: string): string[] {
   const rules = [...(b.voice.rules ?? []), ...b.voice.avoid.filter((a) => !isAvoidPhrase(a))];
   const banned = new Set([...(b.voice.patterns ?? []), ...rules.flatMap(impliedPatterns)]);
   const seen = findPatterns(scene);
-  for (const p of COUNTED) if (p !== "simile_rider" && banned.has(p) && seen[p]) out.push(`${PATTERN_LABELS[p]}: ${seen[p]}. The voice rules forbid them`);
+  for (const p of COUNTED) if (p !== "simile_rider" && banned.has(p) && seen[p]) out.push(`${PATTERN_LABELS[p]}: ${p === "list_of_three" ? listsOfThree(scene).map((x) => `"${x}"`).join(", ") : seen[p]}. The voice rules forbid them`);
   if (rules.some((r) => NO_BRITISH.test(r))) {
     const british = [...new Set([...plain.matchAll(BRITISH)].map((m) => m[0]).filter((x) => !has(x).test(story)))];
     if (british.length) out.push(`British idiom: ${british.map((x) => `"${x}"`).join(", ")}. Say it another way`);
   }
+  const oaths = new Map<string, number>();
+  for (const m of scene.matchAll(OATH)) oaths.set(m[0].toLowerCase(), (oaths.get(m[0].toLowerCase()) ?? 0) + 1);
+  for (const [oath, n] of oaths) if (n > 2) out.push(`"${oath}" comes ${n} times. Keep two at most, and cut the others or say them another way`);
   const narration = unspoken(scene);
   const like = [...narration.matchAll(COMPARISON)].map((m) => `"${m[0].trim()}"`);
   if (like.length > (banned.has("simile_rider") ? 0 : 2)) out.push(`comparisons: ${like.join(", ")}. Cut each one${banned.has("simile_rider") ? " unless a voice rule plainly allows it" : " but the best"}`);
@@ -342,6 +345,9 @@ export function sceneSlips(b: SceneBrief, scene: string): string[] {
 }
 
 const FROM_NOTES = "These words are copied from the brief's notes: ";
+/** Made-up oaths are mostly built on "damn". A rule that asks for swearing gets the same one in every paragraph. */
+const OATH = /\b(?:[\w-]*damn\w*|hells?|shit|fuck\w*)\b/gi;
+
 /** Narration that repeats the GM's notes reads like a list of events. The GM never hears of it: the facts in it are right. */
 export function copiedNotes(b: SceneBrief, scene: string): string[] {
   const runs = sharedPhrases(unspoken(scene), b.beats.map(unspoken), NOTE_WORDS);
@@ -500,18 +506,26 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       twice(0, async (ms) => Look.parse(json((await call([{ role: "system", content: CHECK }, { role: "user", content: `${shown}\n# New scene\n\n${scene}` }], "medium", ms, true)).text))).catch(() => null);
 
     const rules = checklist(brief);
-    const lookVoice = (scene: string) =>
+    const readVoice = (scene: string) =>
       twice(0, async (ms) => {
         const asked = `${shown}\n# Checklist\n\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n") || "(no rules)"}\n\n# New scene\n\n${scene}`;
-        const r = VoiceLook.parse(json((await call([{ role: "system", content: VOICE_CHECK }, { role: "user", content: asked }], "low", ms, true)).text));
-        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.map((k) => `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}`) : []));
-        const seen = new Set(r.rules.map((x) => x.rule));
-        return { problems: [...broken, ...r.problems], all: rules.every((_, i) => seen.has(i + 1)) };
+        // Thinking off: with it on, GLM went through the rules over and over until the reply ran out.
+        const r = VoiceLook.parse(json((await call([{ role: "system", content: VOICE_CHECK }, { role: "user", content: asked }], "none", ms, true)).text));
+        const broken = r.rules.flatMap((x) => (rules[x.rule - 1] ? x.breaks.map((k) => ({ quote: k.quote, text: `"${k.quote}" ${k.fix ? `should read "${k.fix}"` : "should go"}. Rule: ${rules[x.rule - 1]}` })) : []));
+        return { broken, loose: r.problems, seen: r.rules.map((x) => x.rule) };
       }).catch(() => null);
+    /** `readers` at once, because each misses some. A line two of them quote counts once. */
+    const lookVoice = async (scene: string, readers: number) => {
+      const reads = (await Promise.all(Array.from({ length: readers }, () => readVoice(scene)))).filter((x) => x !== null);
+      if (!reads.length) return null;
+      const broken = new Map(reads.flatMap((x) => x.broken).reverse().map((x) => [x.quote, x.text]));
+      const seen = new Set(reads.flatMap((x) => x.seen));
+      return { problems: [...[...broken.values()].reverse(), ...new Set(reads.flatMap((x) => x.loose))], all: rules.every((_, i) => seen.has(i + 1)) };
+    };
     const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...copiedNotes(brief, scene)];
     /** Both editors at once, so the second one adds no wait. */
-    const review = async (scene: string) => {
-      const [facts, voice] = await Promise.all([look(scene), lookVoice(scene)]);
+    const review = async (scene: string, readers = 2) => {
+      const [facts, voice] = await Promise.all([look(scene), lookVoice(scene, readers)]);
       return { facts, voice, problems: [...slips(scene), ...(facts?.problems ?? []), ...(voice?.problems ?? [])] };
     };
 
@@ -541,13 +555,18 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
       if (!problems.length || left() < EDIT_MS) return false;
       try {
         const numbered = problems.map((p, i) => `${i + 1}. ${p}`).join("\n");
-        const { text } = await call([{ role: "system", content: EDIT }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nThe scene has ${wordCount(scene)} words and must keep at least ${rangeOf(brief).min}.\n\n# Problems\n\n${numbered}` }], "low", left(), true);
+        const { text } = await call([{ role: "system", content: EDIT }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nThe scene has ${wordCount(scene)} words and must keep at least ${rangeOf(brief).min}.\n\n# Problems\n\n${numbered}` }], "none", left(), true);
         const done = applyEdits(scene, Edits.parse(json(text)).edits);
         if (!done.applied.size || wordCount(done.scene) <= wordCount(scene) * 0.66) return false;
         const byCode = new Set(slips(scene));
         scene = done.scene;
         corrected = true;
-        problems = [...slips(scene), ...problems.filter((p, i) => !byCode.has(p) && !done.applied.has(i + 1))];
+        // An edit for one problem can take out the line another one quotes.
+        const gone = (p: string) => {
+          const line = /^"(.+?)" should (?:read "|go\.)/s.exec(p)?.[1];
+          return line !== undefined && !scene.includes(line);
+        };
+        problems = [...slips(scene), ...problems.filter((p, i) => !byCode.has(p) && !done.applied.has(i + 1) && !gone(p))];
         return true;
       } catch {
         return false; // The scene still stands, with its problems listed.
@@ -559,7 +578,7 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     if (wordCount(scene) < least && left() > EDIT_MS) {
       try {
         const add = Math.max(30, Math.round((least - wordCount(scene)) * ASK_FOR) + 20);
-        const { text } = await call([{ role: "system", content: LONGER }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nAdd about ${add} words.` }], "low", left(), true);
+        const { text } = await call([{ role: "system", content: LONGER }, { role: "user", content: `${shown}\n# Scene\n\n${scene}\n\nAdd about ${add} words.` }], "none", left(), true);
         const longer = applyEdits(scene, Edits.parse(json(text)).edits).scene;
         if (wordCount(longer) > wordCount(scene) && wordCount(longer) <= rangeOf(brief).max && slips(longer).length <= slips(scene).length) {
           const before = new Set(slips(scene));
@@ -573,7 +592,7 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
     }
     // The edits wrote new lines nobody has read, and one reading misses slips: both editors read it again, and get one more round. The notes for the next turn come from this reading, so they don't list what the edits took out.
     if (edited && left() > AGAIN_MS) {
-      const again = await review(scene);
+      const again = await review(scene, 1);
       if (again.facts && again.voice) {
         ({ facts: notes, voice, problems } = again);
         await fix();
@@ -591,7 +610,7 @@ export function renderWritten(w: WrittenScene): string {
     w.problems === null
       ? "The scene could not be checked. Read it against your brief before posting."
       : w.problems.length
-        ? `The editors still see these problems. Fix each with the smallest change that works, or call write_scene again:\n${bullets(w.problems)}`
+        ? `These may still be problems. Leave out any that is wrong, fix the rest with the smallest change that works, or call write_scene again:\n${bullets(w.problems)}`
         : "The editors found no problems.";
   return [
     `# Scene\n\n${w.scene}`,
