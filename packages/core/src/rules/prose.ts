@@ -79,6 +79,10 @@ export const PATTERN_LABELS: Record<ProsePattern, string> = {
   tidy_ending: "the scene ends on a short tidy line",
 };
 
+/** The words of each list of three: "a, b and c", "a or b or c". */
+export const listsOfThree = (text: string): string[] =>
+  [/\b[\w'-]+(?: [\w'-]+)?, [\w'-]+(?: [\w'-]+)?,? (?:and|or) [\w'-]+(?: [\w'-]+)?[.!?;]/g, /\b[\w'-]+ or (?:[\w'-]+ ){0,2}[\w'-]+ or [\w'-]+/g].flatMap((re) => text.match(re) ?? []);
+
 /** Narration paragraphs, without OOC lines, (Continue) markers or scene breaks. */
 function paragraphs(prose: string): string[] {
   return prose
@@ -107,7 +111,10 @@ export function findPatterns(prose: string): Partial<Record<ProsePattern, number
       m(/\b(?:it|that|this|he|she|they)\s+(?:wasn't|isn't|weren't|aren't)\b[^.!?\n]{1,60}[.;—–]\s*(?:it|that|this|he|she|they)\s+(?:was|is|were|are)\b/gi),
   );
   put("simile_rider", m(/\bthe way (?:you'd|you would|you do|a|an|someone|somebody|people|men|women|one does|a man|a woman)\b/gi) + m(/\blike (?:someone|somebody|a man|a woman) who\b/gi));
-  put("list_of_three", m(/\b[\w'-]+(?: [\w'-]+)?, [\w'-]+(?: [\w'-]+)?,? and [\w'-]+(?: [\w'-]+)?[.!?;]/g));
+  put(
+    "list_of_three",
+    listsOfThree(text).length,
+  );
   const paras = paragraphs(text);
   const short = paras.filter((p) => !isDialogue(p) && wordsOf(p).length <= 8).length;
   put("one_line_paragraphs", Math.max(0, short - 1));
