@@ -5,7 +5,7 @@ import { RulesEngine, SqliteStorage } from "@continuity/core";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openRouterWriter, renderBrief, applyEdits, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
+import { openRouterWriter, renderBrief, applyEdits, copiedNotes, sceneLength, sceneSlips, tooLong, tooShort, turnLength, voiceSlips, type SceneBrief, type SceneWriter, type WrittenScene } from "../src/scene-writer";
 import { createServer } from "../src/server";
 
 const BRIEF: SceneBrief = {
@@ -125,11 +125,13 @@ describe("the writer", () => {
   it("has the line editor answer for every rule, and reads the scene again after the edits", async () => {
     const first = JSON.stringify({ rules: [{ rule: 1, breaks: [{ quote: "She sits.", fix: "She drops like a sack." }] }, { rule: 2, breaks: [] }] });
     const second = JSON.stringify({ rules: [{ rule: 1, breaks: [] }, { rule: 2, breaks: [{ quote: "She drops.", fix: "She drops, swearing." }] }] });
-    const f = fake([PLAN, scene("She sits."), look(), edits([1, "She sits.", "She drops."]), edits([1, "She drops.", "She drops, swearing."])], 1, [first, second]);
+    const f = fake([PLAN, scene("She sits."), look([], ["standing"], ["a sit"]), edits([1, "She sits.", "She drops."]), look([], ["sitting"], ["a drop"]), edits([1, "She drops.", "She drops, swearing."])], 1, [first, second]);
     const w = await f.write({ ...BRIEF, voice: { ...BRIEF.voice, rules: ["Plain.", "Her temper shows."], avoid: ["Neat closing stings"] } });
     expect(user(f.voiced[0]!)).toContain("# Checklist\n\n1. Plain.\n2. Her temper shows.\n3. Neat closing stings");
     expect(user(f.sent[3]!)).toContain('"She sits." should read "She drops like a sack.". Rule: Plain.');
-    expect(user(f.sent[4]!)).toContain("Rule: Her temper shows.");
+    expect(user(f.sent[5]!)).toContain("Rule: Her temper shows.");
+    // What the first reading listed may be gone from the scene.
+    expect(w).toMatchObject({ settled: ["sitting"], used: ["a drop"] });
     expect(w.scene).toMatch(/^She drops, swearing\./);
     // It never answered for number 3.
     expect(w).toMatchObject({ problems: [], voiceChecked: false });
@@ -231,6 +233,22 @@ describe("slips found by code", () => {
     expect(sceneSlips(b, `Ana waits until you have sat down. ${long}`)[0]).toContain("copied");
     expect(sceneSlips({ ...b, beats: ["Ana says: was three, then I met a goat."] }, `"Was three. Then I met a goat." ${long}`)).toEqual([]);
   });
+  it("sends narration copied from the beats back to be told in the character's voice, and keeps it from the GM", async () => {
+    const beats = ["Ana walks slowly to the iron gate and turns the rusty key.", "Rain falls on the yard, and two old horses stand under the far wall.", "Joss doesn't look up from the boot he is mending by the fire."];
+    const two = `${beats[0]} ${beats[1]} `;
+    expect(copiedNotes({ ...BRIEF, beats }, two.replace(" and turns", ", then turns").split("Rain")[0]!)).toEqual([]);
+    const [found] = copiedNotes({ ...BRIEF, beats }, beats.join(" "));
+    expect(found).toContain('"ana walks slowly to the iron"');
+    expect(found).toContain('"joss doesn\'t look up from"');
+    // Speech the GM asked for word for word is no copy.
+    const said = beats.map((x) => `Ana says: "${x}"`);
+    expect(copiedNotes({ ...BRIEF, beats: said }, said.join(" "))).toEqual([]);
+    const f = fake([PLAN, scene(beats.join(" ")), look(), edits()]);
+    const w = await f.write({ ...BRIEF, beats, target_words: 130 });
+    expect(user(f.sent[3]!)).toContain("copied from the brief's notes");
+    expect(w.problems).toEqual([]);
+  });
+
   it("finds made-up names but not known ones, sentence openings or days", () => {
     expect(sceneSlips(b, `The boat from Oldbrook, Marsh's boat, is late. ${long}`)).toHaveLength(2);
     expect(sceneSlips(b, `She nods. "Ask Ana on Monday," she says. "No, Marro." Nobody moves; I wait. ${long}`)).toEqual([]);

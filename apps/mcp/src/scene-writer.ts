@@ -29,6 +29,8 @@ const DEFAULT_WORDS = 300;
 const NEAR = 0.8;
 /** This many words in a row from the voice sample or a voice card count as copied. */
 const COPIED_WORDS = 5;
+/** And this many from the beats. Three such runs in a scene are too many. */
+const NOTE_WORDS = 6;
 
 const text = z.string().trim().min(1);
 
@@ -139,7 +141,7 @@ const INVENTION = {
 const WRITE = `You write scenes for interactive fiction. The user gives you a brief. Write the scene it describes.
 
 - Follow the brief exactly: point of view, tense, player limits, facts, invention level and length.
-- Cover every beat in order. Turn the notes into prose; don't copy their wording.
+- Cover every beat in order. The beats are notes, not prose: keep who, what, how many and what is said, and tell each one the way the viewpoint character would, in the voice. Never copy a note's wording.
 - Stop at the moment named under "End on".
 - If the brief leaves something unexplained, leave it unexplained. Never leave a placeholder or a note to the reader.
 - Put speech in double quotation marks.
@@ -170,7 +172,7 @@ Reply with one JSON object and nothing else:
 
 Rules:
 
-1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Keep each note under 40 words. Plan only as much as fits the length.
+1. beats: 8 to 20 plain notes in present tense, in order. Cover every beat of the brief and add the small things a scene is made of: what each person says in answer, one thing each person does, an object in use, a thought, a joke. Give the content of each line of speech. Someone the brief has saying nothing stays quiet. Keep each note under 40 words. Plan only as much as fits the length.
 2. Let people talk. Give them something each of them wants, and let them misunderstand, dodge or change the subject. Prefer an odd, particular detail to a fitting one. No humming, ticking or dripping, and no silence settling. Give each gesture, prop, look and pain to one note only. Plan no comparisons. Follow the voice rules, and when one asks for something (a temper, a smell, slang), give it to two or three notes. A note with a thought holds a reaction (a curse, a want, a worry, a joke), never what something means or what it shows.
 3. Obey the brief's Invention section, its player limit and its avoid list. Invent no names, history, injuries or lasting facts unless it allows them, and nothing about what anyone said, did or felt before this scene. Leave unexplained what it says to leave unexplained. Put nothing marked PRIVATE in a note.
 4. input: when the brief has a Player section, the player's own words, followed by the small things the limit lets the character do, say or feel, in short first person sentences. Otherwise null. If there is an Inner voice line and the character learns something big, one note gives their unspoken reaction to it.
@@ -339,6 +341,13 @@ export function sceneSlips(b: SceneBrief, scene: string): string[] {
   return out;
 }
 
+const FROM_NOTES = "These words are copied from the brief's notes: ";
+/** Narration that repeats the GM's notes reads like a list of events. The GM never hears of it: the facts in it are right. */
+export function copiedNotes(b: SceneBrief, scene: string): string[] {
+  const runs = sharedPhrases(unspoken(scene), b.beats.map(unspoken), NOTE_WORDS);
+  return runs.length >= 3 ? [`${FROM_NOTES}${runs.slice(0, 8).map((r) => `"${r.replace(/ (t|s|re|ll|d|ve|m)(?= |$)/g, "'$1")}"`).join(", ")}. Say each in the viewpoint character's own voice, with the same facts and about the same length`] : [];
+}
+
 /** What to tell the writer about a scene cut short. The GM never hears of it: a short scene is fine to post, and padding it isn't. */
 export function tooShort(b: SceneBrief, scene: string): string[] {
   const n = wordCount(scene);
@@ -499,13 +508,13 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         const seen = new Set(r.rules.map((x) => x.rule));
         return { problems: [...broken, ...r.problems], all: rules.every((_, i) => seen.has(i + 1)) };
       }).catch(() => null);
+    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...copiedNotes(brief, scene)];
     /** Both editors at once, so the second one adds no wait. */
     const review = async (scene: string) => {
       const [facts, voice] = await Promise.all([look(scene), lookVoice(scene)]);
-      return { facts, voice, problems: [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene), ...(facts?.problems ?? []), ...(voice?.problems ?? [])] };
+      return { facts, voice, problems: [...slips(scene), ...(facts?.problems ?? []), ...(voice?.problems ?? [])] };
     };
 
-    const slips = (scene: string) => [...sceneSlips(brief, scene), ...voiceSlips(brief, scene), ...tooLong(brief, scene)];
     let scene = await write(messages, 30_000);
     let { facts: notes, voice, problems } = await review(scene);
     let corrected = false;
@@ -544,7 +553,6 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         return false; // The scene still stands, with its problems listed.
       }
     };
-    const fromVoice = new Set(voice?.problems);
     const edited = await fix();
     // Cuts can leave it under the campaign's length, or far from the number it aims for. This adds to beats that are there, and is dropped if code finds a new slip in it.
     const least = Math.max(rangeOf(brief).min, Math.round(brief.target_words * NEAR));
@@ -563,15 +571,15 @@ export function openRouterWriter(apiKey: string, { fetch: send = fetch, now = Da
         // A short scene is still fine to post.
       }
     }
-    // The edits wrote new lines nobody has read, and one reading misses slips: the line editor reads it again, and gets one more round.
+    // The edits wrote new lines nobody has read, and one reading misses slips: both editors read it again, and get one more round. The notes for the next turn come from this reading, so they don't list what the edits took out.
     if (edited && left() > AGAIN_MS) {
-      const again = await lookVoice(scene);
-      if (again) {
-        problems = [...new Set([...slips(scene), ...problems.filter((p) => !fromVoice.has(p)), ...again.problems])];
-        voice = again;
+      const again = await review(scene);
+      if (again.facts && again.voice) {
+        ({ facts: notes, voice, problems } = again);
         await fix();
       }
     }
+    problems = problems.filter((p) => !p.startsWith(FROM_NOTES));
     return { scene, words: { count: wordCount(scene), ...rangeOf(brief) }, problems: notes || problems.length ? problems : null, settled: notes?.settled ?? [], used: notes?.used ?? [], voiceChecked: !!voice?.all, planned: !!planned, corrected, cost };
   };
 }
@@ -587,7 +595,7 @@ export function renderWritten(w: WrittenScene): string {
         : "The editors found no problems.";
   return [
     `# Scene\n\n${w.scene}`,
-    `---\n\n# For the GM (don't show)\n\nBefore posting, read the scene once against the pages of everyone in it and your brief: bodies and injuries, numbers, names, who holds what, what each person knows. Fix a wrong fact with the smallest change that works. Fix what the check below lists too. Otherwise post it word for word as your reply: don't polish, shorten or add to it.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
+    `---\n\n# For the GM (don't show)\n\nBefore posting, read the scene once against the pages of everyone in it and your brief: bodies and injuries, numbers, names, who holds what, what each person knows. Fix a wrong fact with the smallest change that works. Fix what the check below lists too. Otherwise post it word for word as your reply: don't polish, shorten, retell or add to it. If a campaign rule has you check the voice before posting, change only the words that break a rule and keep every other sentence as it stands, then check the words you wrote against the same rules. If more than about five lines need work, call write_scene again with those lines in \`fixes\`.${w.planned ? "" : " It was written without a plan, because planning failed."}`,
     `## Check\n${check}${w.voiceChecked ? "" : "\nThe voice rules were only partly checked. Read the scene against them yourself."}`,
     `## Length\n${w.words.count} words; asked for ${w.words.min} to ${w.words.max}.${w.words.count < w.words.min ? " It came out short. Post it as it is: don't pad it." : ""}`,
     `## Settled details (log what lasts; pass these in \`settled\` next time)\n${list(w.settled)}`,
